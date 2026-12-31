@@ -6,7 +6,7 @@ import XCUIAutomation
 @Suite(.serialized)
 struct EditorTests {
   @Test
-  func createsAnEditableDocumentFromTheLaunchScreen() throws {
+  func createsDocumentsFromTheLaunchScreenAndExpandedBrowser() throws {
     let app = XCUIApplication()
     app.launch()
     defer { app.terminate() }
@@ -14,6 +14,8 @@ struct EditorTests {
     try #require(create.firstMatch.waitForExistence(timeout: 20))
     try #require(create.count == 1)
     try #require(create.element.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    let pencil = app.buttons["browser.create"]
+    #expect(!pencil.exists)
     #expect(app.staticTexts["Markdown"].exists)
     create.element.tap()
     let text = app.textViews["editor.text"]
@@ -24,11 +26,27 @@ struct EditorTests {
     app.buttons["editor.close"].tap()
     try #require(text.waitForNonExistence(timeout: 10))
     try #require(create.element.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    create.element.tap()
+
+    // Drag the sheet header so a populated file list doesn't scroll instead.
+    let header = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.51))
+    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.08))
+    header.press(forDuration: 0.15, thenDragTo: top)
+    try #require(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    #expect(pencil.label == "새로운 문서")
+    pencil.tap()
     try #require(text.waitForExistence(timeout: 15))
     #expect(text.value as? String == "")
+    text.tap()
+    text.typeText("Second")
+    #expect(text.value as? String == "Second")
     app.buttons["editor.close"].tap()
     try #require(text.waitForNonExistence(timeout: 10))
+
+    try #require(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.7))
+    top.press(forDuration: 0.15, thenDragTo: bottom)
+    try #require(pencil.waitForNonExistence(timeout: 10))
+    #expect(create.element.wait(for: \.isHittable, toEqual: true, timeout: 10))
   }
 
   @Test

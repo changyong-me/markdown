@@ -5,7 +5,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   @MainActor UIDocumentBrowserViewControllerDelegate
 {
   var window: UIWindow?
-  private let browser = UIDocumentBrowserViewController(forOpening: nil)
+  private lazy var browser = DocumentBrowser { [weak self] in self?.createDocument() }
   private var session: (file: MarkdownDocument, editor: UINavigationController)?
   private var document: MarkdownDocument? { session?.file }
   private var transition: Task<Void, Never>?
@@ -19,10 +19,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     let root = UIDocumentViewController(document: nil)
     root.launchOptions.browserViewController = browser
     browser.delegate = self
-    browser.allowsDocumentCreation = false
-    root.launchOptions.primaryAction = UIAction(title: "새로운 문서") { [weak self] _ in
-      self?.createDocument()
-    }
+    root.launchOptions.primaryAction = browser.createAction
     LaunchHeader.configure(root.launchOptions)
 
     let window = UIWindow(windowScene: scene)
