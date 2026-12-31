@@ -2,13 +2,12 @@ import UIKit
 
 /// A modal document has no previous controller for UIKit's interactive pop gesture.
 final class EditorNavigationController: UINavigationController {
-  private let editor: EditorViewController
-  private var backSwipe: UIViewPropertyAnimator?
+  private let dismissal = BackSwipe()
 
   init(editor: EditorViewController) {
-    self.editor = editor
     super.init(rootViewController: editor)
-    modalPresentationStyle = .overFullScreen
+    modalPresentationStyle = .fullScreen
+    transitioningDelegate = dismissal
   }
 
   @available(*, unavailable)
@@ -22,50 +21,113 @@ final class EditorNavigationController: UINavigationController {
   }
 
   @objc private func swipeBack(_ edge: UIScreenEdgePanGestureRecognizer) {
-    guard let view = edge.view, topViewController === editor, presentedViewController == nil else {
-      cancelSwipe()
+    dismissal.handle(edge, in: self)
+  }
+
+  func completeSwipe(documentClosed: Bool) async -> Bool {
+    await dismissal.completeSwipe(documentClosed: documentClosed)
+  }
+}
+
+private final class BackSwipe: NSObject, UIViewControllerTransitioningDelegate,
+  UIViewControllerAnimatedTransitioning
+{
+  private enum Swipe {
+    case dragging(UIPercentDrivenInteractiveTransition)
+    case cancelling
+    case completing(CheckedContinuation<Bool, Never>)
+  }
+
+  private var swipe: Swipe?
+
+  func handle(_ edge: UIScreenEdgePanGestureRecognizer, in navigation: UINavigationController) {
+    guard let editor = navigation.topViewController as? EditorViewController else { return }
+    if edge.state == .began {
+      guard navigation.presentedViewController == nil,
+        navigation.transitionCoordinator == nil, swipe == nil
+      else { return }
+      swipe = .dragging(UIPercentDrivenInteractiveTransition())
+      navigation.dismiss(animated: true)
       return
     }
+
+    guard case .dragging(let interaction) = swipe, let view = edge.view else { return }
     let direction: CGFloat = edge.edges == .left ? 1 : -1
     let distance = edge.translation(in: view.window).x * direction
     let width = view.bounds.width
     switch edge.state {
-    case .began:
-      let animator = UIViewPropertyAnimator(duration: 0.28, curve: .easeOut) {
-        view.transform = CGAffineTransform(translationX: width * direction, y: 0)
-      }
-      animator.pauseAnimation()
-      backSwipe = animator
     case .changed:
-      backSwipe?.fractionComplete = min(1, max(0, distance / width))
+      interaction.update(min(1, max(0, distance / width)))
     case .ended:
       let projected = distance + edge.velocity(in: view.window).x * direction * 0.15
       if projected >= width * 0.45 {
         editor.requestClose()
-      } else {
-        cancelSwipe()
+        return
       }
+      fallthrough
     case .cancelled, .failed:
-      cancelSwipe()
+      swipe = .cancelling
+      interaction.cancel()
     default: break
     }
   }
 
-  func cancelSwipe() {
-    guard let swipe = backSwipe else { return }
-    backSwipe = nil
-    swipe.isReversed = true
-    swipe.continueAnimation(withTimingParameters: nil, durationFactor: 0)
+  // An incoming Files request may also close the document while a short swipe is reversing.
+  func completeSwipe(documentClosed: Bool) async -> Bool {
+    guard let swipe else { return false }
+    return await withCheckedContinuation { continuation in
+      self.swipe = .completing(continuation)
+      guard case .dragging(let interaction) = swipe else { return }
+      if documentClosed {
+        interaction.finish()
+      } else {
+        interaction.cancel()
+      }
+    }
   }
 
-  // Keep the preview reversible until the document has actually closed.
-  func finishSwipe() async -> Bool {
-    guard let swipe = backSwipe else { return false }
-    backSwipe = nil
-    await withCheckedContinuation { continuation in
-      swipe.addCompletion { _ in continuation.resume() }
-      swipe.continueAnimation(withTimingParameters: nil, durationFactor: 0)
+  func animationController(forDismissed dismissed: UIViewController)
+    -> UIViewControllerAnimatedTransitioning?
+  {
+    swipe == nil ? nil : self
+  }
+
+  func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning)
+    -> UIViewControllerInteractiveTransitioning?
+  {
+    guard case .dragging(let interaction) = swipe else { return nil }
+    return interaction
+  }
+
+  func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval {
+    0.28
+  }
+
+  func animateTransition(using context: UIViewControllerContextTransitioning) {
+    guard let source = context.view(forKey: .from) else {
+      context.completeTransition(false)
+      return
     }
-    return true
+    if let target = context.view(forKey: .to), let presenter = context.viewController(forKey: .to) {
+      target.frame = context.finalFrame(for: presenter)
+      context.containerView.insertSubview(target, belowSubview: source)
+    }
+    let frame = source.frame
+    let offset =
+      source.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -frame.width : frame.width
+    let duration = transitionDuration(using: context)
+    UIView.animate(withDuration: duration, delay: 0, options: .curveLinear) {
+      source.frame = frame.offsetBy(dx: offset, dy: 0)
+    } completion: { _ in
+      if context.transitionWasCancelled { source.frame = frame }
+      context.completeTransition(!context.transitionWasCancelled)
+    }
+  }
+
+  func animationEnded(_ transitionCompleted: Bool) {
+    if case .completing(let continuation) = swipe {
+      continuation.resume(returning: transitionCompleted)
+    }
+    swipe = nil
   }
 }

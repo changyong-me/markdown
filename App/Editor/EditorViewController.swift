@@ -89,7 +89,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   func requestClose() {
-    view.endEditing(true)
+    // Commit the navigation bar's pending rename before queuing a close.
+    navigationController?.view.endEditing(true)
     onClose()
   }
 

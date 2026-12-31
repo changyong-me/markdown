@@ -132,6 +132,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     switch request {
     case .save, .document:
       guard await document.saveChanges() else {
+        _ = await editor.completeSwipe(documentClosed: false)
         recover(request, for: document)
         return false
       }
@@ -143,18 +144,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       let closed =
         request == .discardAndOpen(url)
         ? await document.discardChangesAndClose() : await document.finishEditing()
+      let dismissed = await editor.completeSwipe(documentClosed: closed)
       guard closed else {
-        editor.cancelSwipe()
         recover(.open(url), for: document)
         return false
       }
+      NotificationCenter.default.removeObserver(
+        self, name: UIDocument.stateChangedNotification, object: document)
+      session = nil
+      if !dismissed { await dismiss(editor) }
+      return true
     }
-    NotificationCenter.default.removeObserver(
-      self, name: UIDocument.stateChangedNotification, object: document)
-    session = nil
-    let swiped = await editor.finishSwipe()
-    await dismiss(editor, animated: !swiped)
-    return true
   }
 
   private func handle(
@@ -178,14 +178,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
   }
 
-  private func dismiss(_ presented: UIViewController, animated: Bool = true) async {
+  private func dismiss(_ presented: UIViewController) async {
     if presented.presentedViewController != nil {
       await withCheckedContinuation { continuation in
         presented.dismiss(animated: false) { continuation.resume() }
       }
     }
     await withCheckedContinuation { continuation in
-      presented.dismiss(animated: animated) { continuation.resume() }
+      presented.dismiss(animated: true) { continuation.resume() }
     }
   }
 
