@@ -5,13 +5,15 @@ import UIKit
 
 @MainActor
 struct EditorCompositionTests {
-  @Test(arguments: [(false, false), (true, false), (true, true)])
-  func headingAndBodyUseTheirOwnFontsWhileTyping(longDocument: Bool, pauses: Bool) async throws {
+  @Test(arguments: [(0, false), (1, false), (2, false), (2, true)])
+  func headingAndBodyUseTheirOwnFontsWhileTyping(lineBreaks: Int, pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
     let editor = EditorViewController(document: document, onClose: {}, onShare: {})
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
-    let prefix = longDocument ? String(repeating: "a", count: 2200) + "\n\n" : ""
+    let prefix =
+      lineBreaks == 0
+      ? "" : String(repeating: "a", count: 2200) + String(repeating: "\n", count: lineBreaks)
     if !prefix.isEmpty { text.insertText(prefix) }
     let start = prefix.utf16.count
     await editor.styles.rendering?.value
@@ -176,13 +178,16 @@ struct EditorCompositionTests {
     #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
   }
 
-  @Test
-  func editingALongCodeBlockKeepsItsSyntaxAtTheCaret() async throws {
+  @Test(arguments: [true, false])
+  func editingCodeInALongDocumentKeepsItsSyntaxAtTheCaret(longBlock: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
     let editor = EditorViewController(document: document, onClose: {}, onShare: {})
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
-    let prefix = "```swift\n" + String(repeating: "let value = 1\n", count: 240)
+    let prefix =
+      longBlock
+      ? "```swift\n" + String(repeating: "let value = 1\n", count: 240)
+      : String(repeating: "본문\n\n", count: 600) + "제목\n---\n```swift\n"
     text.insertText(prefix + "# Title\n```\n본문")
     await editor.styles.rendering?.value
     text.selectedRanges = [NSRange(location: prefix.utf16.count + 7, length: 0)]

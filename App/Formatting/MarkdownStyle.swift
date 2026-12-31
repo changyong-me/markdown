@@ -21,12 +21,16 @@ struct MarkdownStyle: Sendable {
 
   nonisolated init(source: String) {
     var parser = Parser(index: MarkdownSource(source))
-    length = source.utf16.count
+    let text = source as NSString
+    length = text.length
     var boundaries = IndexSet(integer: length)
     for block in Document(parsing: source, options: .disableSmartOpts).children {
       if let start = parser.index.lineStart(of: block) { boundaries.insert(start) }
-      if let line = block.range?.upperBound.line, parser.index.lines.indices.contains(line) {
-        boundaries.insert(parser.index.lines[line].startIndex.utf16Offset(in: source))
+      if let range = parser.index.range(of: block), NSMaxRange(range) < length {
+        // Include the separator in the next fragment, even for a single Return.
+        var end = 0
+        text.getLineStart(nil, end: nil, contentsEnd: &end, for: range)
+        boundaries.insert(end)
       }
       parser.visit(block)
     }
