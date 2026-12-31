@@ -13,6 +13,8 @@ struct MarkdownEditTests {
     ("노트\r\n본문", "노트\r\n본문\r\n"),
     ("- 우유\n- ", "- 우유\n"),
     ("- [ ] ", ""),
+    ("2) [X] 빵", "2) [X] 빵\n3) [ ] "),
+    ("- [ ]", ""),
   ])
   func returnKey(source: String, expected: String) throws {
     let caret = NSRange(location: source.utf16.count, length: 0)
@@ -62,20 +64,31 @@ struct MarkdownEditTests {
   func changesOnlySelectedLines() {
     let source = "앞\r\n  - 한글\r\n끝\r\n뒤"
     let selected = (source as NSString).range(of: "한글\r\n끝")
-    let edit = MarkdownEdit.apply(.prefix("- [ ] "), to: source, selection: selected)
+    let edit = MarkdownEdit.apply(.lines(.checklist), to: source, selection: selected)
     #expect(edit.applied(to: source) == "앞\r\n  - [ ] 한글\r\n- [ ] 끝\r\n뒤")
   }
 
   @Test(arguments: [
-    ("1. ", "1. 사과\n2. 우유", "사과\n우유"),
-    ("1. ", "사과\n우유", "1. 사과\n2. 우유"),
-    ("- [ ] ", "- [x] 달걀\n- [ ] 물", "달걀\n물"),
-    ("- [ ] ", "- [x] 달걀\n물", "- [x] 달걀\n- [ ] 물"),
-    ("- ", "- 사과\n* 우유", "사과\n우유"),
+    (MarkdownEdit.LineFormat.checklist, "1. [x] 달걀", "달걀"),
+    (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "빵"),
+    (MarkdownEdit.LineFormat.checklist, "- [ ]", ""),
+    (
+      MarkdownEdit.LineFormat.checklist, "1. [x] 달걀\r\n2) [X] 빵\r\n물",
+      "1. [x] 달걀\r\n2) [X] 빵\r\n- [ ] 물"
+    ),
+    (MarkdownEdit.LineFormat.numbered, "1. 사과\n2. 우유", "사과\n우유"),
+    (MarkdownEdit.LineFormat.numbered, "사과\n우유", "1. 사과\n2. 우유"),
+    (MarkdownEdit.LineFormat.checklist, "- [x] 달걀\n- [ ] 물", "달걀\n물"),
+    (MarkdownEdit.LineFormat.checklist, "- [x] 달걀\n물", "- [x] 달걀\n- [ ] 물"),
+    (MarkdownEdit.LineFormat.title, "# 제목", "제목"),
+    (MarkdownEdit.LineFormat.quote, "## 제목", "> 제목"),
+    (MarkdownEdit.LineFormat.bullet, "- 사과\n* 우유", "사과\n우유"),
   ])
-  func togglesOneFormatAcrossTheSelection(marker: String, source: String, expected: String) {
+  func togglesOneFormatAcrossTheSelection(
+    format: MarkdownEdit.LineFormat, source: String, expected: String
+  ) {
     let edit = MarkdownEdit.apply(
-      .prefix(marker), to: source, selection: NSRange(0..<source.utf16.count))
+      .lines(format), to: source, selection: NSRange(0..<source.utf16.count))
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(0..<expected.utf16.count))
   }

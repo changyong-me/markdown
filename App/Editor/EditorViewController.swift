@@ -255,17 +255,17 @@ extension EditorViewController {
       image: UIImage(systemName: "textformat"),
       menu: UIMenu(children: [
         emphasis,
-        shortcut("제목", "textformat.size.larger", .prefix("# ")),
-        shortcut("부제목", "textformat.size", .prefix("## ")),
-        shortcut("글머리 기호", "list.bullet", .prefix("- ")),
-        shortcut("번호 매기기", "list.number", .prefix("1. ")),
-        shortcut("인용문", "text.quote", .prefix("> ")),
+        shortcut("제목", "textformat.size.larger", .lines(.title)),
+        shortcut("부제목", "textformat.size", .lines(.subtitle)),
+        shortcut("글머리 기호", "list.bullet", .lines(.bullet)),
+        shortcut("번호 매기기", "list.number", .lines(.numbered)),
+        shortcut("인용문", "text.quote", .lines(.quote)),
         shortcut("링크", "link", .link),
       ]))
     format.accessibilityIdentifier = "editor.format"
     format.accessibilityLabel = "서식"
     let checklist = UIBarButtonItem(
-      primaryAction: shortcut("체크리스트", "checklist", .prefix("- [ ] ")))
+      primaryAction: shortcut("체크리스트", "checklist", .lines(.checklist)))
     checklist.accessibilityIdentifier = "editor.checklist"
     let dismiss = button("키보드 닫기", "keyboard.chevron.compact.down", "editor.dismissKeyboard") {
       $0.textView.resignFirstResponder()
