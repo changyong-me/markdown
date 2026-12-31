@@ -6,21 +6,27 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
 {
   var window: UIWindow?
   private let browser = UIDocumentBrowserViewController(forOpening: nil)
-  private var document: MarkdownDocument?
+  private var session: (file: MarkdownDocument, editor: UINavigationController)?
+  private var document: MarkdownDocument? { session?.file }
   private var transition: Task<Void, Never>?
   private var saving = false
-  private var draftPaths: Set<String> = []
 
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession,
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     guard let scene = scene as? UIWindowScene else { return }
+    let root = UIDocumentViewController(document: nil)
+    root.launchOptions.browserViewController = browser
     browser.delegate = self
-    browser.allowsDocumentCreation = true
-    browser.localizedCreateDocumentActionTitle = "새 문서"
+    browser.allowsDocumentCreation = false
+    root.launchOptions.primaryAction = UIAction(title: "새로운 문서") { [weak self] _ in
+      self?.createDocument()
+    }
+    LaunchHeader.configure(root.launchOptions)
+
     let window = UIWindow(windowScene: scene)
-    window.rootViewController = browser
+    window.rootViewController = root
     self.window = window
     window.makeKeyAndVisible()
     self.scene(scene, openURLContexts: connectionOptions.urlContexts)
@@ -31,12 +37,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     if context.options.openInPlace {
       perform(.open(context.url))
     } else {
-      browser.revealDocument(at: context.url, importIfNeeded: true) { [weak self] url, error in
-        if let url {
-          self?.perform(.open(url))
-        } else if let error {
-          self?.alert("문서를 열 수 없어요", message: error.localizedDescription)
-        }
+      importAndOpen(context.url)
+    }
+  }
+
+  private func importAndOpen(_ source: URL, cleanup: (@MainActor () -> Void)? = nil) {
+    browser.revealDocument(at: source, importIfNeeded: true) { [weak self] url, error in
+      cleanup?()
+      if let url {
+        self?.perform(.open(url))
+      } else if let error {
+        self?.alert("문서를 열 수 없어요", message: error.localizedDescription)
       }
     }
   }
@@ -52,39 +63,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     if let url = urls.first { perform(.open(url)) }
   }
 
-  func documentBrowser(
-    _ controller: UIDocumentBrowserViewController,
-    didRequestDocumentCreationWithHandler importHandler:
-      @escaping (URL?, UIDocumentBrowserViewController.ImportMode) -> Void
-  ) {
+  private func createDocument() {
     let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
     let draft = directory.appending(component: "제목 없음.md")
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       try Data().write(to: draft)
-      draftPaths.insert(draft.standardizedFileURL.path)
-      importHandler(draft, .move)
+      importAndOpen(draft) {
+        try? FileManager.default.removeItem(at: directory)
+      }
     } catch {
-      importHandler(nil, .none)
       alert("새 문서를 만들 수 없어요", message: error.localizedDescription)
     }
-  }
-
-  // revealDocument has its own completion and may also trigger these creation callbacks.
-  func documentBrowser(
-    _ controller: UIDocumentBrowserViewController, didImportDocumentAt sourceURL: URL,
-    toDestinationURL destinationURL: URL
-  ) {
-    guard draftPaths.remove(sourceURL.standardizedFileURL.path) != nil else { return }
-    perform(.open(destinationURL))
-  }
-
-  func documentBrowser(
-    _ controller: UIDocumentBrowserViewController, failedToImportDocumentAt documentURL: URL,
-    error: (any Error)?
-  ) {
-    guard draftPaths.remove(documentURL.standardizedFileURL.path) != nil else { return }
-    if let error { alert("문서를 가져올 수 없어요", message: error.localizedDescription) }
   }
 
   private enum Request: Equatable {
@@ -99,7 +89,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       await previous?.value
       if let expected, expected !== document { return }
       if case .open(let url) = request, url == document?.fileURL { return }
-      if let document, await !finish(request, for: document) { return }
+      if await !finish(request) { return }
       let url: URL?
       switch request {
       case .open(let target), .discardAndOpen(let target): url = target
@@ -111,16 +101,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
         alert("문서를 열 수 없어요", message: "파일에 접근할 수 있는지, UTF-8로 저장했는지 확인해 주세요.")
         return
       }
-      if browser.presentedViewController != nil {
-        await dismissPresentedController()
+      if let presented = browser.presentedViewController {
+        await dismiss(presented)
       }
-      document = file
       let editor = EditorViewController(
         document: file,
         onClose: { [weak self] in self?.perform(.open(nil), for: file) },
         onShare: { [weak self] in self?.perform(.share, for: file) })
       let navigation = UINavigationController(rootViewController: editor)
       navigation.modalPresentationStyle = .fullScreen
+      session = (file, navigation)
       await withCheckedContinuation { continuation in
         browser.present(navigation, animated: true) { continuation.resume() }
       }
@@ -131,16 +121,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
   }
 
-  private func finish(_ request: Request, for document: MarkdownDocument) async -> Bool {
-    let editor = browser.presentedViewController
+  private func finish(_ request: Request) async -> Bool {
+    guard let (document, editor) = session else { return true }
     saving = true
     defer { saving = false }
     if request != .save {
-      editor?.view.endEditing(true)
-      editor?.view.isUserInteractionEnabled = false
+      editor.view.endEditing(true)
+      editor.view.isUserInteractionEnabled = false
     }
     defer {
-      if request != .save { editor?.view.isUserInteractionEnabled = true }
+      if request != .save { editor.view.isUserInteractionEnabled = true }
     }
     switch request {
     case .save, .share:
@@ -161,14 +151,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
     NotificationCenter.default.removeObserver(
       self, name: UIDocument.stateChangedNotification, object: document)
-    self.document = nil
-    await dismissPresentedController()
+    session = nil
+    await dismiss(editor)
     return true
   }
 
-  private func dismissPresentedController() async {
+  private func dismiss(_ presented: UIViewController) async {
+    if presented.presentedViewController != nil {
+      await withCheckedContinuation { continuation in
+        presented.dismiss(animated: false) { continuation.resume() }
+      }
+    }
     await withCheckedContinuation { continuation in
-      browser.dismiss(animated: true) { continuation.resume() }
+      presented.dismiss(animated: true) { continuation.resume() }
     }
   }
 
@@ -187,7 +182,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   }
 
   private func recover(_ request: Request, for document: MarkdownDocument) {
-    guard let editor = browser.presentedViewController, editor.presentedViewController == nil
+    guard let editor = session?.editor, editor.presentedViewController == nil
     else { return }
     let reason =
       document.documentState.contains(.inConflict)
@@ -215,7 +210,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   }
 
   private func share(_ file: MarkdownDocument, copy: Bool) {
-    guard file === document, let editor = browser.presentedViewController,
+    guard file === document, let editor = session?.editor,
       editor.presentedViewController == nil
     else { return }
     do {
@@ -227,7 +222,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
         }
       }
       sheet.popoverPresentationController?.barButtonItem =
-        (editor as? UINavigationController)?.topViewController?.navigationItem.rightBarButtonItem
+        editor.topViewController?.navigationItem.rightBarButtonItem
       editor.present(sheet, animated: true)
     } catch {
       alert("사본을 만들 수 없어요", message: error.localizedDescription)
@@ -235,7 +230,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   }
 
   private func alert(_ title: String, message: String) {
-    let presenter = browser.presentedViewController ?? browser
+    let presenter = session?.editor ?? browser.presentedViewController ?? browser
     guard presenter.presentedViewController == nil, !(presenter is UIAlertController) else {
       return
     }

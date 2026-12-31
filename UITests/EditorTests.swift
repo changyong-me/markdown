@@ -6,18 +6,27 @@ import XCUIAutomation
 @Suite(.serialized)
 struct EditorTests {
   @Test
-  func createsAnEditableDocumentFromTheBrowser() throws {
+  func createsAnEditableDocumentFromTheLaunchScreen() throws {
     let app = XCUIApplication()
     app.launch()
     defer { app.terminate() }
-    let create = app.buttons["새 문서"]
-    try #require(create.waitForExistence(timeout: 20))
-    create.tap()
+    let create = app.buttons.matching(identifier: "새로운 문서")
+    try #require(create.firstMatch.waitForExistence(timeout: 20))
+    try #require(create.count == 1)
+    try #require(create.element.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    #expect(app.staticTexts["Markdown"].exists)
+    create.element.tap()
     let text = app.textViews["editor.text"]
     try #require(text.waitForExistence(timeout: 15))
     text.tap()
     text.typeText("# Notes")
     #expect(text.value as? String == "# Notes")
+    app.buttons["editor.close"].tap()
+    try #require(text.waitForNonExistence(timeout: 10))
+    try #require(create.element.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    create.element.tap()
+    try #require(text.waitForExistence(timeout: 15))
+    #expect(text.value as? String == "")
     app.buttons["editor.close"].tap()
     try #require(text.waitForNonExistence(timeout: 10))
   }
