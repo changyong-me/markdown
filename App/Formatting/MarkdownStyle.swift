@@ -26,11 +26,16 @@ struct MarkdownStyle: Sendable {
     length = source.utf16.count
   }
 
-  func isListMarker(at offset: Int) -> Bool {
-    spans.contains { effect, range in
-      if case .listMarker = effect { return range.location == offset }
-      return false
+  func canContinueList(markerAt marker: Int, caret: Int) -> Bool {
+    var hasMarker = false
+    for (effect, range) in spans {
+      switch effect {
+      case .listMarker where range.location == marker: hasMarker = true
+      case .codeBlock where (range.location...NSMaxRange(range)).contains(caret): return false
+      default: break
+      }
     }
+    return hasMarker
   }
 
   private struct Parser {

@@ -25,8 +25,11 @@ struct MarkdownEditTests {
     #expect(edit.selection == NSRange(location: expected.utf16.count, length: 0))
   }
 
-  @Test(arguments: ["문장 - 물", "1.0", "---", "- - -", "* * *", "  - - -  ", "\t2) 빵", "```\n- 우유"])
-  func keepsDefaultReturnOutsideLists(source: String) {
+  @Test(arguments: [
+    "문장 - 물", "1.0", "---", "- - -", "* * *", "  - - -  ", "\t2) 빵", "```\n- 우유", "1. ```swift",
+    "- > ```",
+  ])
+  func keepsDefaultReturnInCodeAndOutsideLists(source: String) {
     let end = NSRange(location: source.utf16.count, length: 0)
     #expect(
       MarkdownEdit.lineBreak(in: source, selection: end, style: MarkdownStyle(source: source))

@@ -125,7 +125,7 @@ struct MarkdownEdit {
     let line = NSRange(location: start, length: contentsEnd - start)
     guard selection.length == 0, selection.location == contentsEnd,
       let parsed = Line.parse(text.substring(with: line)).first, let item = parsed.item,
-      style().isListMarker(at: start + parsed.indent.utf16.count)
+      style().canContinueList(markerAt: start + parsed.indent.utf16.count, caret: contentsEnd)
     else { return crlf ? insert(newline) : nil }
 
     if parsed.body.isEmpty {
