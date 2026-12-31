@@ -64,6 +64,15 @@ final class MarkdownDocument: UIDocument {
     return snapshot()
   }
 
+  nonisolated override func autosave(completionHandler: (@Sendable (Bool) -> Void)?) {
+    // UIDocument can import a read-only file and change fileURL before requesting contents.
+    if hasUnsavedChanges, !FileManager.default.isWritableFile(atPath: fileURL.path) {
+      completionHandler?(false)
+      return
+    }
+    super.autosave(completionHandler: completionHandler)
+  }
+
   private nonisolated func snapshot() -> Data {
     let (source, hasBOM) = state.withLock { ($0.text, $0.hasByteOrderMark) }
     var data = hasBOM ? Self.byteOrderMark : Data()
