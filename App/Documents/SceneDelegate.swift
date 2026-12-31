@@ -8,6 +8,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   private let browser = UIDocumentBrowserViewController(forOpening: nil)
   private var document: MarkdownDocument?
   private var transition: Task<Void, Never>?
+  private var saving = false
   private var draftPaths: Set<String> = []
 
   func scene(
@@ -28,11 +29,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let context = contexts.first, context.url.isFileURL else { return }
     if context.options.openInPlace {
-      show(context.url)
+      perform(.open(context.url))
     } else {
       browser.revealDocument(at: context.url, importIfNeeded: true) { [weak self] url, error in
         if let url {
-          self?.show(url)
+          self?.perform(.open(url))
         } else if let error {
           self?.alert("문서를 열 수 없어요", message: error.localizedDescription)
         }
@@ -42,13 +43,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
 
   func sceneDidEnterBackground(_ scene: UIScene) {
     guard let document, document.hasUnsavedChanges else { return }
-    document.autosave(completionHandler: nil)
+    perform(.save, for: document)
   }
 
   func documentBrowser(
     _ controller: UIDocumentBrowserViewController, didPickDocumentsAt urls: [URL]
   ) {
-    if let url = urls.first { show(url) }
+    if let url = urls.first { perform(.open(url)) }
   }
 
   func documentBrowser(
@@ -75,7 +76,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     toDestinationURL destinationURL: URL
   ) {
     guard draftPaths.remove(sourceURL.standardizedFileURL.path) != nil else { return }
-    show(destinationURL)
+    perform(.open(destinationURL))
   }
 
   func documentBrowser(
@@ -86,12 +87,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     if let error { alert("문서를 가져올 수 없어요", message: error.localizedDescription) }
   }
 
-  // Serialize browser taps and incoming Files requests across presentation and saving.
-  private func show(_ url: URL?) {
+  private enum Request: Equatable {
+    case open(URL?)
+    case discardAndOpen(URL?)
+    case save, share
+  }
+
+  // Serialize browser taps, incoming Files requests and retries for the same editor.
+  private func perform(_ request: Request, for expected: MarkdownDocument? = nil) {
     transition = Task { [self, previous = transition] in
       await previous?.value
-      guard url != document?.fileURL else { return }
-      guard await closeEditor(), let url else { return }
+      if let expected, expected !== document { return }
+      if case .open(let url) = request, url == document?.fileURL { return }
+      if let document, await !finish(request, for: document) { return }
+      let url: URL?
+      switch request {
+      case .open(let target), .discardAndOpen(let target): url = target
+      case .save, .share: return
+      }
+      guard let url else { return }
       let file = MarkdownDocument(fileURL: url)
       guard await file.openForEditing() else {
         alert("문서를 열 수 없어요", message: "파일에 접근할 수 있는지, UTF-8로 저장했는지 확인해 주세요.")
@@ -101,7 +115,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
         await dismissPresentedController()
       }
       document = file
-      let editor = EditorViewController(document: file) { [weak self] in self?.show(nil) }
+      let editor = EditorViewController(
+        document: file,
+        onClose: { [weak self] in self?.perform(.open(nil), for: file) },
+        onShare: { [weak self] in self?.perform(.share, for: file) })
       let navigation = UINavigationController(rootViewController: editor)
       navigation.modalPresentationStyle = .fullScreen
       await withCheckedContinuation { continuation in
@@ -114,15 +131,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
   }
 
-  private func closeEditor() async -> Bool {
-    guard let document else { return true }
+  private func finish(_ request: Request, for document: MarkdownDocument) async -> Bool {
     let editor = browser.presentedViewController
-    editor?.view.endEditing(true)
-    editor?.view.isUserInteractionEnabled = false
-    guard await document.finishEditing() else {
-      editor?.view.isUserInteractionEnabled = true
-      reportSaveFailure()
-      return false
+    saving = true
+    defer { saving = false }
+    if request != .save {
+      editor?.view.endEditing(true)
+      editor?.view.isUserInteractionEnabled = false
+    }
+    defer {
+      if request != .save { editor?.view.isUserInteractionEnabled = true }
+    }
+    switch request {
+    case .save, .share:
+      guard await document.saveChanges() else {
+        recover(request, for: document)
+        return false
+      }
+      if request == .share { share(document, copy: false) }
+      return true
+    case .open(let url), .discardAndOpen(let url):
+      let closed =
+        request == .discardAndOpen(url)
+        ? await document.discardChangesAndClose() : await document.finishEditing()
+      guard closed else {
+        recover(.open(url), for: document)
+        return false
+      }
     }
     NotificationCenter.default.removeObserver(
       self, name: UIDocument.stateChangedNotification, object: document)
@@ -142,16 +177,61 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   }
 
   private func reportDocumentIssues() {
-    guard let state = document?.documentState else { return }
-    if state.contains(.inConflict) {
+    guard !saving, let document else { return }
+    let state = document.documentState
+    if state.contains(.inConflict), !document.hasUnsavedChanges {
       alert("다른 버전이 있어요", message: "파일 앱에서 버전 충돌을 해결한 다음 다시 저장해 주세요.")
-    } else if state.contains(.savingError) {
-      reportSaveFailure()
+    } else if state.contains(.savingError) || state.contains(.inConflict) {
+      recover(.save, for: document)
     }
   }
 
-  private func reportSaveFailure() {
-    alert("변경 내용을 저장할 수 없어요", message: "내용은 편집기에 남아 있어요. 저장 공간과 파일 접근 권한을 확인한 뒤 다시 시도해 주세요.")
+  private func recover(_ request: Request, for document: MarkdownDocument) {
+    guard let editor = browser.presentedViewController, editor.presentedViewController == nil
+    else { return }
+    let reason =
+      document.documentState.contains(.inConflict)
+      ? "파일 앱에서 버전 충돌을 해결해 주세요." : "저장 공간과 파일 접근 권한을 확인해 주세요."
+    let alert = UIAlertController(
+      title: "변경 내용을 저장할 수 없어요",
+      message: reason + " 편집 중인 내용을 사본으로 저장하려면 공유 메뉴에서 ‘파일에 저장’을 선택하세요.",
+      preferredStyle: .alert)
+    alert.addAction(
+      UIAlertAction(title: "다시 시도", style: .default) { [weak self] _ in
+        self?.perform(request, for: document)
+      })
+    alert.addAction(
+      UIAlertAction(title: "사본 저장 또는 공유", style: .default) { [weak self] _ in
+        self?.share(document, copy: true)
+      })
+    if case .open(let url) = request {
+      alert.addAction(
+        UIAlertAction(title: "변경 사항 버리고 닫기", style: .destructive) { [weak self] _ in
+          self?.perform(.discardAndOpen(url), for: document)
+        })
+    }
+    alert.addAction(UIAlertAction(title: "계속 편집", style: .cancel))
+    editor.present(alert, animated: true)
+  }
+
+  private func share(_ file: MarkdownDocument, copy: Bool) {
+    guard file === document, let editor = browser.presentedViewController,
+      editor.presentedViewController == nil
+    else { return }
+    do {
+      let url = copy ? try file.writeRecoveryCopy() : file.fileURL
+      let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+      if copy {
+        sheet.completionWithItemsHandler = { _, _, _, _ in
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+      sheet.popoverPresentationController?.barButtonItem =
+        (editor as? UINavigationController)?.topViewController?.navigationItem.rightBarButtonItem
+      editor.present(sheet, animated: true)
+    } catch {
+      alert("사본을 만들 수 없어요", message: error.localizedDescription)
+    }
   }
 
   private func alert(_ title: String, message: String) {

@@ -4,6 +4,7 @@ import UIKit
 final class EditorViewController: UIViewController, UITextViewDelegate {
   private let document: MarkdownDocument
   private let onClose: () -> Void
+  private let onShare: () -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
   private var style: MarkdownStyle?
   private var rendering: Task<Void, Never>?
@@ -19,9 +20,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     editor.history.update(editor.textView.undoManager)
   }
 
-  init(document: MarkdownDocument, onClose: @escaping () -> Void) {
+  init(document: MarkdownDocument, onClose: @escaping () -> Void, onShare: @escaping () -> Void) {
     self.document = document
     self.onClose = onClose
+    self.onShare = onShare
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -162,7 +164,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: true)
     }
     let share = UIAction(title: "공유", image: UIImage(systemName: "square.and.arrow.up")) {
-      [weak self] _ in Task { await self?.share() }
+      [weak self] _ in self?.onShare()
     }
     let headings = style?.headings ?? []
     let rows = headings.map { heading in
@@ -176,23 +178,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     }
     let outline = UIMenu(title: "목차", image: UIImage(systemName: "list.bullet"), children: rows)
     return rows.isEmpty ? [find, share] : [outline, find, share]
-  }
-
-  private func share() async {
-    view.endEditing(true)
-    let saved = await document.saveChanges()
-    guard view.window != nil, presentedViewController == nil else { return }
-    guard saved else {
-      let alert = UIAlertController(
-        title: "문서를 저장할 수 없어요", message: "저장한 후 다시 공유해 주세요.", preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "확인", style: .default))
-      present(alert, animated: true)
-      return
-    }
-    let sheet = UIActivityViewController(
-      activityItems: [document.fileURL], applicationActivities: nil)
-    sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
-    present(sheet, animated: true)
   }
 }
 
