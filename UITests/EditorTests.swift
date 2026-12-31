@@ -3,7 +3,25 @@ import Testing
 import XCUIAutomation
 
 @MainActor
+@Suite(.serialized)
 struct EditorTests {
+  @Test
+  func createsAnEditableDocumentFromTheBrowser() throws {
+    let app = XCUIApplication()
+    app.launch()
+    defer { app.terminate() }
+    let create = app.buttons["새 문서"]
+    try #require(create.waitForExistence(timeout: 20))
+    create.tap()
+    let text = app.textViews["editor.text"]
+    try #require(text.waitForExistence(timeout: 15))
+    text.tap()
+    text.typeText("# Notes")
+    #expect(text.value as? String == "# Notes")
+    app.buttons["editor.close"].tap()
+    try #require(text.waitForNonExistence(timeout: 10))
+  }
+
   @Test
   func editsPersistAfterReopeningFromFiles() throws {
     let name = "Note-" + UUID().uuidString.prefix(8)
@@ -15,6 +33,7 @@ struct EditorTests {
     // iOS imports the runner's private file. Reopen the resulting document in place.
     let app = XCUIApplication()
     app.open(file)
+    defer { app.terminate() }
     let text = app.textViews["editor.text"]
     let saved = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", String(name)))
       .firstMatch

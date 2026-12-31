@@ -8,6 +8,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   private let browser = UIDocumentBrowserViewController(forOpening: nil)
   private var document: MarkdownDocument?
   private var transition: Task<Void, Never>?
+  private var draftPaths: Set<String> = []
 
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession,
@@ -60,6 +61,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       try Data().write(to: draft)
+      draftPaths.insert(draft.standardizedFileURL.path)
       importHandler(draft, .move)
     } catch {
       importHandler(nil, .none)
@@ -67,10 +69,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
   }
 
+  // revealDocument has its own completion and may also trigger these creation callbacks.
   func documentBrowser(
     _ controller: UIDocumentBrowserViewController, didImportDocumentAt sourceURL: URL,
     toDestinationURL destinationURL: URL
   ) {
+    guard draftPaths.remove(sourceURL.standardizedFileURL.path) != nil else { return }
     show(destinationURL)
   }
 
@@ -78,6 +82,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     _ controller: UIDocumentBrowserViewController, failedToImportDocumentAt documentURL: URL,
     error: (any Error)?
   ) {
+    guard draftPaths.remove(documentURL.standardizedFileURL.path) != nil else { return }
     if let error { alert("문서를 가져올 수 없어요", message: error.localizedDescription) }
   }
 
@@ -87,13 +92,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       await previous?.value
       guard url != document?.fileURL else { return }
       guard await closeEditor(), let url else { return }
-      if browser.presentedViewController is UIAlertController {
-        await dismissPresentedController()
-      }
       let file = MarkdownDocument(fileURL: url)
       guard await file.openForEditing() else {
         alert("문서를 열 수 없어요", message: "파일에 접근할 수 있는지, UTF-8로 저장했는지 확인해 주세요.")
         return
+      }
+      if browser.presentedViewController != nil {
+        await dismissPresentedController()
       }
       document = file
       let editor = EditorViewController(document: file) { [weak self] in self?.show(nil) }
