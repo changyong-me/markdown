@@ -156,6 +156,79 @@ struct MarkdownStyle: Sendable {
 
 extension MarkdownStyle {
   @MainActor
+  private static func headingFont(_ level: Int, traits: UITraitCollection) -> UIFont {
+    let styles: [UIFont.TextStyle] = [
+      .title1, .title2, .title3, .headline, .body, .subheadline,
+    ]
+    return UIFont.preferredFont(forTextStyle: styles[level - 1], compatibleWith: traits)
+      .adding(.traitBold)
+  }
+
+  @MainActor
+  func typingContext(at caret: Int, in storage: NSTextStorage, traits: UITraitCollection)
+    -> (start: Int, attributes: [NSAttributedString.Key: Any])?
+  {
+    guard length == storage.length else { return nil }
+    var attributes = Self.baseAttributes(for: traits)
+    for (effect, range) in spans where (range.location...NSMaxRange(range)).contains(caret) {
+      switch effect {
+      case .heading(let level):
+        attributes[.font] = Self.headingFont(level, traits: traits)
+      case .strong, .emphasis, .strike, .codeBlock, .table:
+        let attributes = storage.attributes(
+          at: min(caret, NSMaxRange(range) - 1), effectiveRange: nil)
+        if case .codeBlock = effect { return (range.location, attributes) }
+        return (caret, attributes)
+      case .link, .inlineCode:
+        if range.location < caret && caret < NSMaxRange(range) {
+          return (caret, storage.attributes(at: caret, effectiveRange: nil))
+        }
+      case .marker, .listMarker: break
+      }
+    }
+    return (caret, attributes)
+  }
+
+  // The first character after "# " or Return can arrive before the asynchronous render.
+  // Include the edited lines since the last render, starting at the opening fence when in code.
+  @MainActor
+  static func liveAttributes(
+    in storage: NSTextStorage, from start: Int, to caret: Int, traits: UITraitCollection
+  ) -> [NSAttributedString.Key: Any]? {
+    let text = storage.mutableString
+    let suffix = text.substring(with: NSRange(max(0, caret - 2)..<caret))
+    if suffix.isEmpty || suffix.last?.isNewline == true { return baseAttributes(for: traits) }
+    guard suffix == "# " || suffix == "#\t" else { return nil }
+    let line = text.lineRange(for: NSRange(location: min(start, caret), length: 0))
+    let fragment = text.substring(with: NSRange(line.location..<caret))
+    let style = MarkdownStyle(source: fragment)
+    var attributes = baseAttributes(for: traits)
+    for (effect, range) in style.spans where NSMaxRange(range) == style.length {
+      let marker: NSRange
+      switch effect {
+      case .heading(let level):
+        guard range.length == level + 1 else { continue }
+        marker = NSRange((caret - range.length)..<caret)
+        attributes[.font] = headingFont(level, traits: traits)
+      case .codeBlock:
+        marker = NSRange((caret - 2)..<caret)
+        attributes[.font] = monospacedFont(traits: traits)
+        attributes[.backgroundColor] = UIColor.secondarySystemFill
+      default: continue
+      }
+      storage.setAttributes(attributes, range: marker)
+      return attributes
+    }
+    return nil
+  }
+
+  @MainActor
+  private static func monospacedFont(traits: UITraitCollection) -> UIFont {
+    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+    return UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.92, weight: .regular)
+  }
+
+  @MainActor
   static func baseAttributes(for traits: UITraitCollection) -> [NSAttributedString.Key: Any] {
     let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
     let paragraph = NSMutableParagraphStyle()
@@ -170,16 +243,11 @@ extension MarkdownStyle {
     storage.beginEditing()
     defer { storage.endEditing() }
     storage.setAttributes(Self.baseAttributes(for: traits), range: NSRange(0..<length))
-    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-    let mono = UIFont.monospacedSystemFont(ofSize: body.pointSize * 0.92, weight: .regular)
+    let mono = Self.monospacedFont(traits: traits)
     for (effect, range) in spans {
       switch effect {
       case .heading(let level):
-        let styles: [UIFont.TextStyle] = [
-          .title1, .title2, .title3, .headline, .body, .subheadline,
-        ]
-        let font = UIFont.preferredFont(forTextStyle: styles[level - 1], compatibleWith: traits)
-        storage.addAttribute(.font, value: font.adding(.traitBold), range: range)
+        storage.addAttribute(.font, value: Self.headingFont(level, traits: traits), range: range)
       case .strong, .emphasis:
         let trait: UIFontDescriptor.SymbolicTraits
         if case .strong = effect { trait = .traitBold } else { trait = .traitItalic }

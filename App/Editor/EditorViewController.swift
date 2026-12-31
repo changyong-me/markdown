@@ -7,6 +7,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   private let onShare: () -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
   private var style: MarkdownStyle?
+  private var typingStart = 0
   private(set) var rendering: Task<Void, Never>?
   private let history = History()
   private lazy var undoButton = button("실행 취소", "arrow.uturn.backward", "editor.undo") { editor in
@@ -85,6 +86,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     title = document.fileURL.deletingPathExtension().lastPathComponent
     textView.font = .preferredFont(forTextStyle: .body)
     textView.textColor = .label
+    typingStart = 0
     textView.text = document.text
     textView.selectedRanges = [NSRange(location: 0, length: 0)]
     textView.undoManager?.removeAllActions()
@@ -98,6 +100,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     style = nil
     guard textView.markedTextRange == nil else { return }
     let source = textView.textStorage.string
+    if afterTyping, let caret,
+      let attributes = MarkdownStyle.liveAttributes(
+        in: textView.textStorage, from: typingStart, to: caret, traits: traitCollection)
+    {
+      textView.typingAttributes = attributes
+    }
     rendering = Task { [weak self] in
       if afterTyping { try? await Task.sleep(for: .milliseconds(80)) }
       guard !Task.isCancelled else { return }
@@ -107,10 +115,24 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       guard textView.markedTextRange == nil else { return }
       self.style = style
       style.apply(to: textView.textStorage, traits: traitCollection)
-      if source.isEmpty {
-        textView.typingAttributes = MarkdownStyle.baseAttributes(for: traitCollection)
-      }
+      updateTypingAttributes()
     }
+  }
+
+  private var caret: Int? {
+    guard textView.selectedRanges.count == 1, let range = textView.selectedRanges.first,
+      range.length == 0, range.location <= textView.textStorage.length
+    else { return nil }
+    return range.location
+  }
+
+  private func updateTypingAttributes() {
+    guard let style, let caret, textView.markedTextRange == nil,
+      let typing = style.typingContext(
+        at: caret, in: textView.textStorage, traits: traitCollection)
+    else { return }
+    typingStart = typing.start
+    textView.typingAttributes = typing.attributes
   }
 
   @concurrent
@@ -128,6 +150,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     // A composition can commit by moving the caret without changing the final characters.
     if style == nil, rendering == nil, textView.markedTextRange == nil {
       render(afterTyping: true)
+    } else {
+      updateTypingAttributes()
     }
   }
 
