@@ -59,8 +59,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     ])
 
     let close = button("문서 닫기", "chevron.backward", "editor.close") { editor in
-      editor.view.endEditing(true)
-      editor.onClose()
+      editor.requestClose()
     }
     navigationItem.leftBarButtonItem = close
     navigationItem.style = .editor
@@ -87,6 +86,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       (editor: EditorViewController, _) in editor.styles.render()
     }
     reload()
+  }
+
+  func requestClose() {
+    view.endEditing(true)
+    onClose()
   }
 
   private func updateTitle() {

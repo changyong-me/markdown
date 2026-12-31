@@ -6,7 +6,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
 {
   var window: UIWindow?
   private lazy var browser = DocumentBrowser { [weak self] in self?.createDocument() }
-  private var session: (file: MarkdownDocument, editor: UINavigationController)?
+  private var session: (file: MarkdownDocument, editor: EditorNavigationController)?
   private var document: MarkdownDocument? { session?.file }
   private var transition: Task<Void, Never>?
   private var saving = false
@@ -106,8 +106,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
         document: file,
         onClose: { [weak self] in self?.perform(.open(nil), for: file) },
         onDocumentAction: { [weak self] in self?.perform(.document($0), for: file) })
-      let navigation = UINavigationController(rootViewController: editor)
-      navigation.modalPresentationStyle = .fullScreen
+      let navigation = EditorNavigationController(editor: editor)
       session = (file, navigation)
       await withCheckedContinuation { continuation in
         browser.present(navigation, animated: true) { continuation.resume() }
@@ -145,6 +144,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
         request == .discardAndOpen(url)
         ? await document.discardChangesAndClose() : await document.finishEditing()
       guard closed else {
+        editor.cancelSwipe()
         recover(.open(url), for: document)
         return false
       }
@@ -152,7 +152,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     NotificationCenter.default.removeObserver(
       self, name: UIDocument.stateChangedNotification, object: document)
     session = nil
-    await dismiss(editor)
+    let swiped = await editor.finishSwipe()
+    await dismiss(editor, animated: !swiped)
     return true
   }
 
@@ -177,14 +178,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     }
   }
 
-  private func dismiss(_ presented: UIViewController) async {
+  private func dismiss(_ presented: UIViewController, animated: Bool = true) async {
     if presented.presentedViewController != nil {
       await withCheckedContinuation { continuation in
         presented.dismiss(animated: false) { continuation.resume() }
       }
     }
     await withCheckedContinuation { continuation in
-      presented.dismiss(animated: true) { continuation.resume() }
+      presented.dismiss(animated: animated) { continuation.resume() }
     }
   }
 

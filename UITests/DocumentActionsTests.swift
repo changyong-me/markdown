@@ -4,6 +4,34 @@ import XCUIAutomation
 
 extension EditorTests {
   @Test
+  func shortBackSwipeCancelsAndFullSwipeSavesAndCloses() throws {
+    let name = "Swipe-" + String(UUID().uuidString.prefix(8))
+    let file = URL.temporaryDirectory.appending(component: "\(name).md")
+    try Data("note".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let app = XCUIApplication()
+    app.open(file)
+    defer { app.terminate() }
+    let text = app.textViews["editor.text"]
+    try #require(text.waitForExistence(timeout: 20))
+    text.tap()
+    text.typeText("!")
+
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.35))
+    let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.35))
+    edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.2)
+    try #require(text.isHittable)
+    #expect(text.value as? String == "note!")
+    text.tap()
+    text.typeText("?")
+
+    let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.35))
+    edge.press(forDuration: 0.05, thenDragTo: full)
+    try reopenImportedDocument(name, in: app)
+    #expect(text.value as? String == "note!?")
+  }
+
+  @Test
   func renamesTheOpenDocumentAndSavesFurtherEdits() throws {
     let suffix = String(UUID().uuidString.prefix(8))
     let name = "Before-" + suffix
