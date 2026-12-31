@@ -50,10 +50,21 @@ final class MarkdownDocument: UIDocument {
 
   nonisolated override func contents(forType typeName: String) throws -> Any {
     guard !documentState.contains(.inConflict) else { throw CocoaError(.fileWriteFileExists) }
+    return snapshot()
+  }
+
+  private nonisolated func snapshot() -> Data {
     let (source, hasBOM) = state.withLock { ($0.text, $0.hasByteOrderMark) }
     var data = hasBOM ? Self.byteOrderMark : Data()
     data.append(contentsOf: source.utf8)
     return data
+  }
+
+  func writeRecoveryCopy() throws -> URL {
+    let name = "복구 사본-\(UUID().uuidString.prefix(8)).\(fileURL.pathExtension)"
+    let url = URL.temporaryDirectory.appending(component: name)
+    try snapshot().write(to: url, options: .withoutOverwriting)
+    return url
   }
 
   nonisolated override func disableEditing() { notifyEditor(enabled: false) }
@@ -74,7 +85,20 @@ final class MarkdownDocument: UIDocument {
 
   func finishEditing() async -> Bool {
     guard await saveChanges() else { return false }
-    return await withCheckedContinuation { continuation in
+    return await closeDocument()
+  }
+
+  func discardChangesAndClose() async -> Bool {
+    // UIDocument.close autosaves unless its change count is clear.
+    let hadChanges = hasUnsavedChanges
+    updateChangeCount(.cleared)
+    let closed = await closeDocument()
+    if !closed && hadChanges { updateChangeCount(.done) }
+    return closed
+  }
+
+  private func closeDocument() async -> Bool {
+    await withCheckedContinuation { continuation in
       close { continuation.resume(returning: $0) }
     }
   }

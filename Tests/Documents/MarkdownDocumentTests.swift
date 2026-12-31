@@ -59,4 +59,46 @@ struct MarkdownDocumentTests {
     #expect(file.text == "아직 저장하지 않은 내용")
     try #require(await file.finishEditing())
   }
+
+  @Test(arguments: [true, false])
+  func failedSaveKeepsEditsUntilRetryOrDiscard(discard: Bool) async throws {
+    let files = FileManager.default
+    let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+    let folder = root.appending(component: "folder")
+    let moved = root.appending(component: "moved")
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let url = folder.appending(component: "Note.md")
+    let bom = Data([0xEF, 0xBB, 0xBF])
+    let original = bom + Data("원문".utf8)
+    try original.write(to: url)
+    let file = MarkdownDocument(fileURL: url)
+    try #require(await file.openForEditing())
+
+    // Block writes even if the system tries to recreate the missing directory.
+    try files.moveItem(at: folder, to: moved)
+    try Data().write(to: folder)
+    let edited = "수정  \r\n**메모**"
+    file.replaceText(edited)
+    try #require(await !file.finishEditing())
+    let copy = try file.writeRecoveryCopy()
+    defer { try? files.removeItem(at: copy) }
+    #expect(try Data(contentsOf: copy) == bom + Data(edited.utf8))
+    #expect(file.hasUnsavedChanges)
+    #expect(file.text == edited)
+    #expect(!file.documentState.contains(.closed))
+
+    if discard {
+      try #require(await file.discardChangesAndClose())
+      #expect(try Data(contentsOf: moved.appending(component: "Note.md")) == original)
+    } else {
+      try files.removeItem(at: folder)
+      try files.moveItem(at: moved, to: folder)
+      file.replaceText(edited + "!")
+      try #require(await file.finishEditing())
+      #expect(try Data(contentsOf: url) == bom + Data((edited + "!").utf8))
+    }
+    #expect(file.documentState.contains(.closed))
+    #expect(try Data(contentsOf: copy) == bom + Data(edited.utf8))
+  }
 }
