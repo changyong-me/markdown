@@ -143,7 +143,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     guard
       let edit = MarkdownEdit.lineBreak(
         in: source, selection: range,
-        insideCode: (style ?? MarkdownStyle(source: source)).isCodeBlock(at: range.location))
+        style: style ?? MarkdownStyle(source: source))
     else { return true }
     perform(edit)
     return false

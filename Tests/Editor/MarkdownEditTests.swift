@@ -8,7 +8,8 @@ struct MarkdownEditTests {
     ("- 우유", "- 우유\n- "),
     ("  + [x] 달걀 🥚", "  + [x] 달걀 🥚\n  + [ ] "),
     ("9. 물", "9. 물\n10. "),
-    ("\t2) 빵", "\t2) 빵\n\t3) "),
+    ("- 물\n\n\t2) 빵", "- 물\n\n\t2) 빵\n\t3) "),
+    ("🧭\r\n\r\n* * *", "🧭\r\n\r\n* * *\r\n"),
     ("1. 물\r\n2. 빵", "1. 물\r\n2. 빵\r\n3. "),
     ("노트\r\n본문", "노트\r\n본문\r\n"),
     ("- 우유\n- ", "- 우유\n"),
@@ -18,21 +19,26 @@ struct MarkdownEditTests {
   ])
   func returnKey(source: String, expected: String) throws {
     let caret = NSRange(location: source.utf16.count, length: 0)
-    let edit = try #require(MarkdownEdit.lineBreak(in: source, selection: caret, insideCode: false))
+    let edit = try #require(
+      MarkdownEdit.lineBreak(in: source, selection: caret, style: MarkdownStyle(source: source)))
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(location: expected.utf16.count, length: 0))
   }
 
+  @Test(arguments: ["문장 - 물", "1.0", "---", "- - -", "* * *", "  - - -  ", "\t2) 빵", "```\n- 우유"])
+  func keepsDefaultReturnOutsideLists(source: String) {
+    let end = NSRange(location: source.utf16.count, length: 0)
+    #expect(
+      MarkdownEdit.lineBreak(in: source, selection: end, style: MarkdownStyle(source: source))
+        == nil)
+  }
+
   @Test
-  func keepsDefaultReturnInCodeAndProse() {
-    for source in ["문장 - 물", "1.0", "---"] {
-      let end = NSRange(location: source.utf16.count, length: 0)
-      #expect(MarkdownEdit.lineBreak(in: source, selection: end, insideCode: false) == nil)
-    }
+  func keepsDefaultReturnWhenReplacingText() {
     let item = "- 우유"
-    let end = NSRange(location: item.utf16.count, length: 0)
-    #expect(MarkdownEdit.lineBreak(in: item, selection: end, insideCode: true) == nil)
-    #expect(MarkdownEdit.lineBreak(in: item, selection: NSRange(2..<4), insideCode: false) == nil)
+    #expect(
+      MarkdownEdit.lineBreak(
+        in: item, selection: NSRange(2..<4), style: MarkdownStyle(source: item)) == nil)
   }
 
   @Test

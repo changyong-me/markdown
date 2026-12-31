@@ -103,7 +103,7 @@ struct MarkdownEdit {
 
   /// Let UIKit insert ordinary newlines. Preserve the neighboring line ending on CRLF files.
   static func lineBreak(
-    in source: String, selection: NSRange, insideCode: @autoclosure () -> Bool
+    in source: String, selection: NSRange, style: @autoclosure () -> MarkdownStyle
   ) -> Self? {
     let text = source as NSString
     var start = 0
@@ -125,7 +125,7 @@ struct MarkdownEdit {
     let line = NSRange(location: start, length: contentsEnd - start)
     guard selection.length == 0, selection.location == contentsEnd,
       let parsed = Line.parse(text.substring(with: line)).first, let item = parsed.item,
-      !insideCode()
+      style().isListMarker(at: start + parsed.indent.utf16.count)
     else { return crlf ? insert(newline) : nil }
 
     if parsed.body.isEmpty {

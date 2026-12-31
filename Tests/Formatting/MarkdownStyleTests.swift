@@ -78,9 +78,9 @@ struct MarkdownStyleTests {
     #expect(storage.value(.backgroundColor, at: "strike") != nil)
     #expect(storage.value(.strikethroughStyle, at: "strike") == nil)
     #expect(storage.value(.foregroundColor, at: "https") as? UIColor != .link)
-    #expect(style.isCodeBlock(at: (source as NSString).range(of: "ignore").location))
-    #expect(!style.isCodeBlock(at: (source as NSString).range(of: "plain").location))
-    #expect(style.isCodeBlock(at: storage.length))
+    #expect(storage.value(.backgroundColor, at: "ignore") != nil)
+    #expect(storage.value(.backgroundColor, at: "plain") == nil)
+    #expect(storage.value(.backgroundColor, at: "composing") != nil)
   }
 
   @Test
