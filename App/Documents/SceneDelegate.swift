@@ -77,7 +77,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   private enum Request: Equatable {
     case open(URL?)
     case discardAndOpen(URL?)
-    case save, share
+    case save
+    case document(EditorViewController.DocumentAction)
   }
 
   // Serialize browser taps, incoming Files requests and retries for the same editor.
@@ -90,7 +91,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       let url: URL?
       switch request {
       case .open(let target), .discardAndOpen(let target): url = target
-      case .save, .share: return
+      case .save, .document: return
       }
       guard let url else { return }
       let file = MarkdownDocument(fileURL: url)
@@ -104,7 +105,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       let editor = EditorViewController(
         document: file,
         onClose: { [weak self] in self?.perform(.open(nil), for: file) },
-        onShare: { [weak self] in self?.perform(.share, for: file) })
+        onDocumentAction: { [weak self] in self?.perform(.document($0), for: file) })
       let navigation = UINavigationController(rootViewController: editor)
       navigation.modalPresentationStyle = .fullScreen
       session = (file, navigation)
@@ -130,12 +131,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       if request != .save { editor.view.isUserInteractionEnabled = true }
     }
     switch request {
-    case .save, .share:
+    case .save, .document:
       guard await document.saveChanges() else {
         recover(request, for: document)
         return false
       }
-      if request == .share { share(document, copy: false) }
+      if case .document(let action) = request {
+        await handle(action, for: document, in: editor)
+      }
       return true
     case .open(let url), .discardAndOpen(let url):
       let closed =
@@ -151,6 +154,27 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     session = nil
     await dismiss(editor)
     return true
+  }
+
+  private func handle(
+    _ action: EditorViewController.DocumentAction, for document: MarkdownDocument,
+    in editor: UINavigationController
+  ) async {
+    switch action {
+    case .rename(let title):
+      do {
+        _ = try await browser.renameDocument(at: document.fileURL, proposedName: title)
+      } catch {
+        alert("이름을 변경할 수 없어요", message: error.localizedDescription)
+      }
+    case .move, .duplicate:
+      let picker = UIDocumentPickerViewController(
+        forExporting: [document.fileURL], asCopy: action == .duplicate)
+      picker.directoryURL = document.fileURL.deletingLastPathComponent()
+      editor.present(picker, animated: true)
+    case .share:
+      share(document, copy: false)
+    }
   }
 
   private func dismiss(_ presented: UIViewController) async {

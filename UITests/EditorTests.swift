@@ -51,7 +51,7 @@ struct EditorTests {
 
   @Test
   func editsImportedCopyWithoutChangingOriginal() throws {
-    let name = "Note-" + UUID().uuidString.prefix(8)
+    let name = "Note-" + String(UUID().uuidString.prefix(8))
     let file = URL.temporaryDirectory.appending(component: "\(name).md")
     let source = "# 산책 계획\n\n**만날 곳**은 입구예요.  \n- [ ] 물 챙기기"
     try Data(source.utf8).write(to: file)
@@ -62,8 +62,6 @@ struct EditorTests {
     app.open(file)
     defer { app.terminate() }
     let text = app.textViews["editor.text"]
-    let saved = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", String(name)))
-      .firstMatch
     try #require(text.waitForExistence(timeout: 20))
     #expect(text.value as? String == source)
     text.tap()
@@ -82,17 +80,25 @@ struct EditorTests {
     app.buttons["editor.dismissKeyboard"].tap()
 
     app.buttons["editor.close"].tap()
-    try #require(saved.waitForExistence(timeout: 10))
-    saved.tap()
-    try #require(text.waitForExistence(timeout: 10))
+    try reopenImportedDocument(name, in: app)
     #expect(text.value as? String == expected)
     text.tap()
     text.typeText("!")
     app.buttons["editor.close"].tap()
+    try reopenImportedDocument(name, in: app)
+    #expect(text.value as? String == expected + "!")
+    #expect(try Data(contentsOf: file) == Data(source.utf8))
+  }
+
+  func reopenImportedDocument(_ name: String, in app: XCUIApplication) throws {
+    let text = app.textViews["editor.text"]
+    try #require(text.waitForNonExistence(timeout: 10))
+    let recents = app.tabBars.buttons["최근 항목"]
+    try #require(recents.waitForExistence(timeout: 10))
+    if !recents.isSelected { recents.tap() }
+    let saved = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     try #require(saved.waitForExistence(timeout: 10))
     saved.tap()
     try #require(text.waitForExistence(timeout: 10))
-    #expect(text.value as? String == expected + "!")
-    #expect(try Data(contentsOf: file) == Data(source.utf8))
   }
 }

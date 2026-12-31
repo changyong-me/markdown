@@ -9,6 +9,7 @@ final class MarkdownDocument: UIDocument {
   private struct State: Sendable {
     var text = ""
     var hasByteOrderMark = false
+    var onMove: (@MainActor () -> Void)?
     var onReload: (@MainActor () -> Void)?
     var onEditingEnabled: (@MainActor (Bool) -> Void)?
   }
@@ -16,6 +17,16 @@ final class MarkdownDocument: UIDocument {
   private nonisolated let state = Mutex(State())
 
   var text: String { state.withLock { $0.text } }
+
+  var onMove: (@MainActor () -> Void)? {
+    get { state.withLock { $0.onMove } }
+    set { state.withLock { $0.onMove = newValue } }
+  }
+
+  nonisolated override func presentedItemDidMove(to newURL: URL) {
+    super.presentedItemDidMove(to: newURL)
+    if let onMove = state.withLock({ $0.onMove }) { DispatchQueue.main.async(execute: onMove) }
+  }
 
   var onReload: (@MainActor () -> Void)? {
     get { state.withLock { $0.onReload } }
