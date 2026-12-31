@@ -28,6 +28,21 @@ struct MarkdownStyleTests {
     #expect(nested.fontDescriptor.symbolicTraits.contains([.traitBold, .traitItalic]))
   }
 
+  @Test(arguments: ["\n", "\r\n"])
+  func setextHeadingEndsAtItsUnderline(newline: String) throws {
+    let heading = "제목" + newline + "---"
+    let source = heading + newline + "본문"
+    let storage = NSTextStorage(string: source)
+    let style = MarkdownStyle(source: source)
+    style.apply(to: storage, traits: traits)
+
+    #expect(style.headings.first?.range == NSRange(0..<heading.utf16.count))
+    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+    let actual = try #require(storage.value(.font, at: "본문") as? UIFont)
+    #expect(actual.pointSize == body.pointSize)
+    #expect(!actual.fontDescriptor.symbolicTraits.contains(.traitBold))
+  }
+
   @Test
   func stylesTaskListsTablesAndLinksWithoutReplacingSource() {
     let source = """

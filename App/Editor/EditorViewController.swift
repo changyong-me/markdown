@@ -6,9 +6,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   private let onClose: () -> Void
   private let onShare: () -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
-  private var style: MarkdownStyle?
-  private var typingStart = 0
-  private(set) var rendering: Task<Void, Never>?
+  private(set) lazy var styles = MarkdownStyle.Renderer(textView)
   private let history = History()
   private lazy var undoButton = button("실행 취소", "arrow.uturn.backward", "editor.undo") { editor in
     guard editor.textView.isEditable else { return }
@@ -77,7 +75,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       self?.textView.isEditable = enabled
     }
     registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
-      (editor: EditorViewController, _) in editor.render(afterTyping: false)
+      (editor: EditorViewController, _) in editor.styles.render()
     }
     reload()
   }
@@ -86,77 +84,25 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     title = document.fileURL.deletingPathExtension().lastPathComponent
     textView.font = .preferredFont(forTextStyle: .body)
     textView.textColor = .label
-    typingStart = 0
     textView.text = document.text
     textView.selectedRanges = [NSRange(location: 0, length: 0)]
     textView.undoManager?.removeAllActions()
     history.update(textView.undoManager)
-    render(afterTyping: false)
-  }
-
-  private func render(afterTyping: Bool) {
-    rendering?.cancel()
-    rendering = nil
-    style = nil
-    guard textView.markedTextRange == nil else { return }
-    let source = textView.textStorage.string
-    if afterTyping, let caret,
-      let attributes = MarkdownStyle.liveAttributes(
-        in: textView.textStorage, from: typingStart, to: caret, traits: traitCollection)
-    {
-      textView.typingAttributes = attributes
-    }
-    rendering = Task { [weak self] in
-      if afterTyping { try? await Task.sleep(for: .milliseconds(80)) }
-      guard !Task.isCancelled else { return }
-      let style = await Self.parse(source)
-      guard !Task.isCancelled, let self else { return }
-      rendering = nil
-      guard textView.markedTextRange == nil else { return }
-      self.style = style
-      style.apply(to: textView.textStorage, traits: traitCollection)
-      updateTypingAttributes()
-    }
-  }
-
-  private var caret: Int? {
-    guard textView.selectedRanges.count == 1, let range = textView.selectedRanges.first,
-      range.length == 0, range.location <= textView.textStorage.length
-    else { return nil }
-    return range.location
-  }
-
-  private func updateTypingAttributes() {
-    guard let style, let caret, textView.markedTextRange == nil,
-      let typing = style.typingContext(
-        at: caret, in: textView.textStorage, traits: traitCollection)
-    else { return }
-    typingStart = typing.start
-    textView.typingAttributes = typing.attributes
-  }
-
-  @concurrent
-  private static func parse(_ source: String) async -> MarkdownStyle {
-    MarkdownStyle(source: source)
+    styles.render()
   }
 
   func textViewDidChange(_ textView: UITextView) {
     document.replaceText(textView.textStorage.string)
     history.update(textView.undoManager)
-    render(afterTyping: true)
+    styles.render(afterTyping: true)
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {
-    // A composition can commit by moving the caret without changing the final characters.
-    if style == nil, rendering == nil, textView.markedTextRange == nil {
-      render(afterTyping: true)
-    } else {
-      updateTypingAttributes()
-    }
+    styles.updateSelection()
   }
 
   func textViewDidEndEditing(_ textView: UITextView) {
-    if style == nil { render(afterTyping: false) }
+    styles.updateSelection()
   }
 
   func textView(
@@ -169,7 +115,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     guard
       let edit = MarkdownEdit.lineBreak(
         in: source, selection: range,
-        style: style ?? MarkdownStyle(source: source))
+        style: styles.current ?? MarkdownStyle(source: source))
     else { return true }
     perform(edit)
     return false
@@ -190,11 +136,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     let share = UIAction(title: "공유", image: UIImage(systemName: "square.and.arrow.up")) {
       [weak self] _ in self?.onShare()
     }
-    let headings = style?.headings ?? []
+    let headings = styles.current?.headings ?? []
     let rows = headings.map { heading in
       let indent = String(repeating: "  ", count: heading.level - 1)
       return UIAction(title: indent + heading.title) { [weak self] _ in
-        guard let self, style != nil, NSMaxRange(heading.range) <= textView.textStorage.length
+        guard let self, styles.current != nil,
+          NSMaxRange(heading.range) <= textView.textStorage.length
         else { return }
         textView.selectedRanges = [NSRange(location: heading.range.location, length: 0)]
         textView.scrollRangeToVisible(heading.range)
