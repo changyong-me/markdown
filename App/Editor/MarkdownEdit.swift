@@ -45,10 +45,26 @@ struct MarkdownEdit {
       text.getLineStart(&start, end: nil, contentsEnd: &end, for: selection)
       let lines = NSRange(location: start, length: end - start)
       let content = text.substring(with: lines)
-      let updated = content.replacing(
+      let prefixes =
         /(?m)^([ \t]*)(#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|[0-9]{1,9}[.)][ \t]+|>[ \t]+)?/
-      ) { match in
-        String(match.1) + (match.2 == marker[...] ? "" : marker)
+
+      func matchesFormat(_ prefix: Substring?) -> Bool {
+        guard let prefix, let first = prefix.first else { return false }
+        if first.isNumber { return marker == "1. " }
+        if "-*+".contains(first) { return marker == (prefix.contains("[") ? "- [ ] " : "- ") }
+        return prefix.prefix { !$0.isWhitespace } == marker.dropLast()
+      }
+
+      let remove = content.matches(of: prefixes).allSatisfy { matchesFormat($0.2) }
+      var number = 0
+      let updated = content.replacing(prefixes) { match in
+        if remove { return String(match.1) }
+        if marker == "1. " {
+          number += 1
+          return "\(match.1)\(number). "
+        }
+        if matchesFormat(match.2) { return String(match.0) }
+        return String(match.1) + marker
       }
       let size = updated.utf16.count
       let after =

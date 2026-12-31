@@ -66,6 +66,20 @@ struct MarkdownEditTests {
     #expect(edit.applied(to: source) == "앞\r\n  - [ ] 한글\r\n- [ ] 끝\r\n뒤")
   }
 
+  @Test(arguments: [
+    ("1. ", "1. 사과\n2. 우유", "사과\n우유"),
+    ("1. ", "사과\n우유", "1. 사과\n2. 우유"),
+    ("- [ ] ", "- [x] 달걀\n- [ ] 물", "달걀\n물"),
+    ("- [ ] ", "- [x] 달걀\n물", "- [x] 달걀\n- [ ] 물"),
+    ("- ", "- 사과\n* 우유", "사과\n우유"),
+  ])
+  func togglesOneFormatAcrossTheSelection(marker: String, source: String, expected: String) {
+    let edit = MarkdownEdit.apply(
+      .prefix(marker), to: source, selection: NSRange(0..<source.utf16.count))
+    #expect(edit.applied(to: source) == expected)
+    #expect(edit.selection == NSRange(0..<expected.utf16.count))
+  }
+
   @Test
   func positionsCaretInsideLink() {
     let text = "🌙"
