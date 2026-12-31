@@ -29,3 +29,5 @@ xcodebuild test -project Markdown.xcodeproj -scheme Markdown \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -parallel-testing-enabled NO
 ```
+
+한글 조합이나 서식 갱신을 변경했다면 **굵게**를 누르고 두벌식 키보드로 ㅎ·ㅏ·ㄴ·ㄱ·ㅡ·ㄹ을 차례로 입력한 뒤, 키보드를 닫아도 `**한글**`의 기호와 굵기가 유지되는지 확인합니다.

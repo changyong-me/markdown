@@ -7,7 +7,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   private let onShare: () -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
   private var style: MarkdownStyle?
-  private var rendering: Task<Void, Never>?
+  private(set) var rendering: Task<Void, Never>?
   private let history = History()
   private lazy var undoButton = button("실행 취소", "arrow.uturn.backward", "editor.undo") { editor in
     guard editor.textView.isEditable else { return }
