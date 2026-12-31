@@ -170,7 +170,15 @@ extension MarkdownStyle {
   {
     guard length == storage.length else { return nil }
     var attributes = Self.baseAttributes(for: traits)
-    for (effect, range) in spans where (range.location...NSMaxRange(range)).contains(caret) {
+    for (effect, range) in spans {
+      let end = NSMaxRange(range)
+      // cmark's last code block range can end just before the file's final newline.
+      if case .codeBlock = effect, caret == length, end < caret, caret - end <= 2,
+        let next = Self.liveAttributes(in: storage, from: range.location, to: caret, traits: traits)
+      {
+        return (range.location, next)
+      }
+      guard (range.location...end).contains(caret) else { continue }
       switch effect {
       case .heading(let level):
         attributes[.font] = Self.headingFont(level, traits: traits)
@@ -197,12 +205,15 @@ extension MarkdownStyle {
   ) -> [NSAttributedString.Key: Any]? {
     let text = storage.mutableString
     let suffix = text.substring(with: NSRange(max(0, caret - 2)..<caret))
-    if suffix.isEmpty || suffix.last?.isNewline == true { return baseAttributes(for: traits) }
-    guard suffix == "# " || suffix == "#\t" else { return nil }
+    if suffix.isEmpty { return baseAttributes(for: traits) }
+    let newLine = suffix.last?.isNewline == true
+    guard newLine || suffix == "# " || suffix == "#\t" else { return nil }
     let line = text.lineRange(for: NSRange(location: min(start, caret), length: 0))
     let fragment = text.substring(with: NSRange(line.location..<caret))
-    let style = MarkdownStyle(source: fragment)
     var attributes = baseAttributes(for: traits)
+    if newLine && !fragment.contains("```") && !fragment.contains("~~~") { return attributes }
+    // Let the parser distinguish a closing fence from the start of another code line.
+    let style = MarkdownStyle(source: newLine ? fragment + "x" : fragment)
     for (effect, range) in style.spans where NSMaxRange(range) == style.length {
       let marker: NSRange
       switch effect {
@@ -211,15 +222,16 @@ extension MarkdownStyle {
         marker = NSRange((caret - range.length)..<caret)
         attributes[.font] = headingFont(level, traits: traits)
       case .codeBlock:
-        marker = NSRange((caret - 2)..<caret)
         attributes[.font] = monospacedFont(traits: traits)
         attributes[.backgroundColor] = UIColor.secondarySystemFill
+        if newLine { return attributes }
+        marker = NSRange((caret - 2)..<caret)
       default: continue
       }
       storage.setAttributes(attributes, range: marker)
       return attributes
     }
-    return nil
+    return newLine ? attributes : nil
   }
 
   @MainActor

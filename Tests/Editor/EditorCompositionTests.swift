@@ -64,20 +64,35 @@ struct EditorCompositionTests {
     #expect(first == text.textStorage.attribute(.font, at: 3, effectiveRange: nil) as? UIFont)
   }
 
-  @Test
-  func headingMarkerInsideCodeStaysMonospaced() async throws {
+  @Test(arguments: [true, false])
+  func typingInsideAndAfterCode(pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
     let editor = EditorViewController(document: document, onClose: {}, onShare: {})
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
-    text.insertText("~~~\n")
-    text.insertText("# ")
-    text.insertText("Code")
-    let font = try #require(
-      text.textStorage.attribute(.font, at: 6, effectiveRange: nil) as? UIFont)
-    #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
     await editor.rendering?.value
-    #expect(text.textStorage.attribute(.font, at: 6, effectiveRange: nil) as? UIFont == font)
+    func isMonospaced() throws -> Bool {
+      let font = try #require(
+        text.textStorage.attribute(.font, at: text.textStorage.length - 1, effectiveRange: nil)
+          as? UIFont)
+      return font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace)
+    }
+
+    text.insertText("~~~\n")
+    if pauses { await editor.rendering?.value }
+    text.insertText("let")
+    #expect(try isMonospaced())
+    if pauses { await editor.rendering?.value }
+    text.insertText("\n")
+    text.insertText("#")
+    #expect(try isMonospaced())
+    text.insertText(" ")
+    text.insertText("Code")
+    #expect(try isMonospaced())
+    if pauses { await editor.rendering?.value }
+    text.insertText("\n~~~\n")
+    text.insertText("Hello")
+    #expect(try !isMonospaced())
   }
 
   @Test
