@@ -16,20 +16,23 @@ struct MarkdownStyle: Sendable {
 
   let headings: [Heading]
   private let spans: [(effect: Effect, range: NSRange)]
-  private let blockStarts: IndexSet
+  private let blockBoundaries: IndexSet
   private let length: Int
 
   nonisolated init(source: String) {
     var parser = Parser(index: MarkdownSource(source))
-    var starts = IndexSet()
+    length = source.utf16.count
+    var boundaries = IndexSet(integer: length)
     for block in Document(parsing: source, options: .disableSmartOpts).children {
-      if let start = parser.index.lineStart(of: block) { starts.insert(start) }
+      if let start = parser.index.lineStart(of: block) { boundaries.insert(start) }
+      if let line = block.range?.upperBound.line, parser.index.lines.indices.contains(line) {
+        boundaries.insert(parser.index.lines[line].startIndex.utf16Offset(in: source))
+      }
       parser.visit(block)
     }
-    blockStarts = starts
+    blockBoundaries = boundaries
     headings = parser.headings
     spans = parser.spans
-    length = source.utf16.count
   }
 
   func canContinueList(markerAt marker: Int, caret: Int) -> Bool {
@@ -277,12 +280,14 @@ extension MarkdownStyle {
       // Never start partway through a fence, list or paragraph. Leave oversized blocks to
       // the background render instead of presenting a guessed interpretation of their tail.
       guard let document, let unchanged else { return }
-      let start = document.blockStarts.integerLessThan(unchanged.prefix) ?? 0
-      let oldEnd =
-        document.blockStarts.integerGreaterThan(document.length - unchanged.suffix)
-        ?? document.length
-      let end = oldEnd + text.length - document.length
-      guard start <= end, end <= text.length, end - start <= Self.synchronousLimit else { return }
+      let start = document.blockBoundaries.integerLessThan(unchanged.prefix) ?? 0
+      // A change such as an opening fence can affect subsequent blocks too.
+      let delta = text.length - document.length
+      let limit = start + Self.synchronousLimit - delta
+      guard limit >= 0, let oldEnd = document.blockBoundaries.integerLessThanOrEqualTo(limit),
+        oldEnd >= document.length - unchanged.suffix
+      else { return }
+      let end = oldEnd + delta
       let style = MarkdownStyle(source: text.substring(with: NSRange(start..<end)))
       fragment = (start, style)
       display(style, at: start)

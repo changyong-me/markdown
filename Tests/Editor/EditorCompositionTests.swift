@@ -5,24 +5,28 @@ import UIKit
 
 @MainActor
 struct EditorCompositionTests {
-  @Test(arguments: [true, false])
-  func headingAndBodyUseTheirOwnFontsWhileTyping(pauses: Bool) async throws {
+  @Test(arguments: [(false, false), (true, false), (true, true)])
+  func headingAndBodyUseTheirOwnFontsWhileTyping(longDocument: Bool, pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
     let editor = EditorViewController(document: document, onClose: {}, onShare: {})
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
+    let prefix = longDocument ? String(repeating: "a", count: 2200) + "\n\n" : ""
+    if !prefix.isEmpty { text.insertText(prefix) }
+    let start = prefix.utf16.count
     await editor.styles.rendering?.value
     let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: editor.traitCollection)
     let title = UIFont.preferredFont(forTextStyle: .title1, compatibleWith: editor.traitCollection)
 
     func font(_ offset: Int) throws -> UIFont {
-      try #require(text.textStorage.attribute(.font, at: offset, effectiveRange: nil) as? UIFont)
+      try #require(
+        text.textStorage.attribute(.font, at: start + offset, effectiveRange: nil) as? UIFont)
     }
 
     text.insertText("#")
     if pauses { await editor.styles.rendering?.value }
     text.insertText(" ")
-    if pauses { await editor.styles.rendering?.value }
+    #expect((text.typingAttributes[.font] as? UIFont)?.pointSize == title.pointSize)
     text.insertText("T")
     let first = try font(2)
     #expect(first.pointSize == title.pointSize)
@@ -38,12 +42,12 @@ struct EditorCompositionTests {
     await editor.styles.rendering?.value
     #expect(try font(6).pointSize == title.pointSize)
     #expect(try font(8) == body)
-    #expect(document.text == "# Title\nHello World")
+    #expect(document.text == prefix + "# Title\nHello World")
 
-    text.selectedRanges = [NSRange(location: 7, length: 0)]
+    text.selectedRanges = [NSRange(location: start + 7, length: 0)]
     text.insertText("!")
     #expect(try font(7) == first)
-    text.selectedRanges = [NSRange(location: 9, length: 0)]
+    text.selectedRanges = [NSRange(location: start + 9, length: 0)]
     text.insertText("A")
     #expect(try font(9) == body)
   }
@@ -154,6 +158,22 @@ struct EditorCompositionTests {
     await editor.styles.rendering?.value
     try #require(text.text == "**한글**")
     #expect(try isBold())
+  }
+
+  @Test
+  func openingAFenceRestylesTheNextHeadingImmediately() async throws {
+    let document = MarkdownDocument(fileURL: URL.temporaryDirectory.appending(component: "note.md"))
+    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
+    let prefix = String(repeating: "본문\n\n", count: 600)
+    text.insertText(prefix + "\n# Title\n\n본문")
+    await editor.styles.rendering?.value
+    text.selectedRanges = [NSRange(location: prefix.utf16.count, length: 0)]
+    text.insertText("```")
+    let offset = (text.text as NSString).range(of: "Title").location
+    let font = try #require(
+      text.textStorage.attribute(.font, at: offset, effectiveRange: nil) as? UIFont)
+    #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
   }
 
   @Test
