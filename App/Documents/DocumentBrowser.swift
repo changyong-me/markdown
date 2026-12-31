@@ -34,6 +34,6 @@ final class DocumentBrowser: UIDocumentBrowserViewController, UISheetPresentatio
   private func updateCreateButton(in sheet: UISheetPresentationController) {
     // The system document browser supplies its own detents, sorted by height.
     let expanded = sheet.selectedDetentIdentifier == sheet.detents.last?.identifier
-    additionalTrailingNavigationBarButtonItems = expanded ? [.fixedSpace(8), createButton] : []
+    additionalTrailingNavigationBarButtonItems = expanded ? [.flexibleSpace(), createButton] : []
   }
 }
