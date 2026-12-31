@@ -17,6 +17,8 @@
 
 쓰기 가능한 파일은 열었던 위치에 자동으로 저장합니다. 다른 앱이 복사본으로 전달한 파일은 가져온 사본을 편집합니다. UTF-8 문서를 지원하며 저장할 때 줄 끝 공백이나 개행을 일괄 정리하지 않습니다. 이미지 경로는 원문으로 표시하며 이미지를 불러오지 않습니다.
 
+저장에 실패하면 **다시 시도**하거나 **사본 저장 또는 공유 → 파일에 저장**으로 현재 내용을 다른 위치에 보관할 수 있습니다. 사본을 저장해도 편집기는 열린 채로 유지됩니다. 원본에 저장하지 않고 닫으려면 사본을 확인한 뒤 문서를 닫을 때 **변경 사항 버리고 닫기**를 선택합니다.
+
 ## 빌드와 테스트
 
 Xcode 27.3에서 `Markdown.xcodeproj`를 열고 **Markdown** 스킴과 iPhone 시뮬레이터를 선택합니다. 지원 대상은 iOS 26 이상입니다. 실제 기기에 설치하려면 **MarkdownApp → Signing & Capabilities**에서 개발 팀을 선택합니다.
@@ -29,5 +31,7 @@ xcodebuild test -project Markdown.xcodeproj -scheme Markdown \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
   -parallel-testing-enabled NO
 ```
+
+기본 UI 테스트는 가져온 사본을 편집하고 원본이 그대로인지 확인합니다. 파일 앱에서 연 원본에 직접 저장되는지도 확인하려면 한국어로 설정한 iPhone 시뮬레이터를 부팅하고 `xcrun simctl list devices booted`에서 기기의 UDID를 찾아 `scripts/test-files.sh <UDID>`를 실행합니다. 이 검사는 ‘나의 iPhone’에 임시 문서를 만들고 편집한 뒤 같은 위치에서 파일 내용을 바이트 단위로 비교합니다.
 
 한글 조합이나 서식 갱신을 변경했다면 **굵게**를 누르고 두벌식 키보드로 ㅎ·ㅏ·ㄴ·ㄱ·ㅡ·ㄹ을 차례로 입력한 뒤, 키보드를 닫아도 `**한글**`의 기호와 굵기가 유지되는지 확인합니다.
