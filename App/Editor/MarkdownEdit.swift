@@ -4,8 +4,42 @@ import Foundation
 struct MarkdownEdit {
   enum Command {
     case surround(String)
-    case prefix(String)
+    case lines(LineFormat)
     case link
+  }
+
+  enum LineFormat: String {
+    case title = "# "
+    case subtitle = "## "
+    case quote = "> "
+    case bullet = "- "
+    case numbered = "1. "
+    case checklist = "- [ ] "
+  }
+
+  private struct Line {
+    let original: Substring
+    let indent: Substring
+    let item: Substring?
+    let format: LineFormat?
+    let body: Substring
+
+    static func parse(_ content: String) -> [Self] {
+      let pattern =
+        /(?m)^([ \t]*)(?:(#{1,6}|>)[ \t]+|([-+*]|[0-9]{1,9}[.)])[ \t]+(?:(\[[ xX]\])(?:[ \t]+|$))?)?(.*\R?)/
+      return content.matches(of: pattern).map { match in
+        let (original, indent, block, item, checkbox, body) = match.output
+        let format: LineFormat?
+        if checkbox != nil {
+          format = .checklist
+        } else if let item {
+          format = item.first?.isNumber == true ? .numbered : .bullet
+        } else {
+          format = block.flatMap { LineFormat(rawValue: $0 + " ") }
+        }
+        return Self(original: original, indent: indent, item: item, format: format, body: body)
+      }
+    }
   }
 
   let range: NSRange
@@ -39,33 +73,19 @@ struct MarkdownEdit {
         range: selection, replacement: marker + selected + marker,
         selection: NSRange(location: selection.location + width, length: selection.length))
 
-    case .prefix(let marker):
+    case .lines(let format):
       var start = 0
       var end = 0
       text.getLineStart(&start, end: nil, contentsEnd: &end, for: selection)
       let lines = NSRange(location: start, length: end - start)
-      let content = text.substring(with: lines)
-      let prefixes =
-        /(?m)^([ \t]*)(#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|[0-9]{1,9}[.)][ \t]+|>[ \t]+)?/
-
-      func matchesFormat(_ prefix: Substring?) -> Bool {
-        guard let prefix, let first = prefix.first else { return false }
-        if first.isNumber { return marker == "1. " }
-        if "-*+".contains(first) { return marker == (prefix.contains("[") ? "- [ ] " : "- ") }
-        return prefix.prefix { !$0.isWhitespace } == marker.dropLast()
-      }
-
-      let remove = content.matches(of: prefixes).allSatisfy { matchesFormat($0.2) }
-      var number = 0
-      let updated = content.replacing(prefixes) { match in
-        if remove { return String(match.1) }
-        if marker == "1. " {
-          number += 1
-          return "\(match.1)\(number). "
-        }
-        if matchesFormat(match.2) { return String(match.0) }
-        return String(match.1) + marker
-      }
+      let parsed = Line.parse(text.substring(with: lines))
+      let remove = parsed.allSatisfy { $0.format == format }
+      let updated = parsed.enumerated().map { index, line in
+        if remove { return String(line.indent + line.body) }
+        if format == .numbered { return "\(line.indent)\(index + 1). \(line.body)" }
+        if line.format == format { return String(line.original) }
+        return "\(line.indent)\(format.rawValue)\(line.body)"
+      }.joined()
       let size = updated.utf16.count
       let after =
         selection.length == 0
@@ -83,7 +103,7 @@ struct MarkdownEdit {
 
   /// Let UIKit insert ordinary newlines. Preserve the neighboring line ending on CRLF files.
   static func lineBreak(
-    in source: String, selection: NSRange, insideCode: @autoclosure () -> Bool
+    in source: String, selection: NSRange, style: @autoclosure () -> MarkdownStyle
   ) -> Self? {
     let text = source as NSString
     var start = 0
@@ -104,19 +124,18 @@ struct MarkdownEdit {
 
     let line = NSRange(location: start, length: contentsEnd - start)
     guard selection.length == 0, selection.location == contentsEnd,
-      let match = text.substring(with: line).wholeMatch(
-        of: /^([ \t]*)([-+*]|[0-9]{1,9}[.)])[ \t]+(\[[xX ]\](?:[ \t]+|$))?(.*)$/),
-      !insideCode()
+      let parsed = Line.parse(text.substring(with: line)).first, let item = parsed.item,
+      style().canContinueList(markerAt: start + parsed.indent.utf16.count, caret: contentsEnd)
     else { return crlf ? insert(newline) : nil }
 
-    if match.4.isEmpty {
+    if parsed.body.isEmpty {
       return Self(range: line, replacement: "", selection: NSRange(location: start, length: 0))
     }
-    var marker = String(match.2)
+    var marker = String(item)
     if let number = Int(marker.dropLast()), let delimiter = marker.last {
       marker = "\(number + 1)\(delimiter)"
     }
-    let task = match.3 == nil ? "" : "[ ] "
-    return insert(newline + match.1 + marker + " " + task)
+    let task = parsed.format == .checklist ? "[ ] " : ""
+    return insert(newline + parsed.indent + marker + " " + task)
   }
 }

@@ -4,9 +4,10 @@ import UIKit
 final class EditorViewController: UIViewController, UITextViewDelegate {
   private let document: MarkdownDocument
   private let onClose: () -> Void
+  private let onShare: () -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
   private var style: MarkdownStyle?
-  private var rendering: Task<Void, Never>?
+  private(set) var rendering: Task<Void, Never>?
   private let history = History()
   private lazy var undoButton = button("실행 취소", "arrow.uturn.backward", "editor.undo") { editor in
     guard editor.textView.isEditable else { return }
@@ -19,9 +20,10 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     editor.history.update(editor.textView.undoManager)
   }
 
-  init(document: MarkdownDocument, onClose: @escaping () -> Void) {
+  init(document: MarkdownDocument, onClose: @escaping () -> Void, onShare: @escaping () -> Void) {
     self.document = document
     self.onClose = onClose
+    self.onShare = onShare
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -143,7 +145,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     guard
       let edit = MarkdownEdit.lineBreak(
         in: source, selection: range,
-        insideCode: (style ?? MarkdownStyle(source: source)).isCodeBlock(at: range.location))
+        style: style ?? MarkdownStyle(source: source))
     else { return true }
     perform(edit)
     return false
@@ -162,7 +164,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: true)
     }
     let share = UIAction(title: "공유", image: UIImage(systemName: "square.and.arrow.up")) {
-      [weak self] _ in Task { await self?.share() }
+      [weak self] _ in self?.onShare()
     }
     let headings = style?.headings ?? []
     let rows = headings.map { heading in
@@ -176,23 +178,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     }
     let outline = UIMenu(title: "목차", image: UIImage(systemName: "list.bullet"), children: rows)
     return rows.isEmpty ? [find, share] : [outline, find, share]
-  }
-
-  private func share() async {
-    view.endEditing(true)
-    let saved = await document.saveChanges()
-    guard view.window != nil, presentedViewController == nil else { return }
-    guard saved else {
-      let alert = UIAlertController(
-        title: "문서를 저장할 수 없어요", message: "저장한 후 다시 공유해 주세요.", preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "확인", style: .default))
-      present(alert, animated: true)
-      return
-    }
-    let sheet = UIActivityViewController(
-      activityItems: [document.fileURL], applicationActivities: nil)
-    sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
-    present(sheet, animated: true)
   }
 }
 
@@ -255,17 +240,17 @@ extension EditorViewController {
       image: UIImage(systemName: "textformat"),
       menu: UIMenu(children: [
         emphasis,
-        shortcut("제목", "textformat.size.larger", .prefix("# ")),
-        shortcut("부제목", "textformat.size", .prefix("## ")),
-        shortcut("글머리 기호", "list.bullet", .prefix("- ")),
-        shortcut("번호 매기기", "list.number", .prefix("1. ")),
-        shortcut("인용문", "text.quote", .prefix("> ")),
+        shortcut("제목", "textformat.size.larger", .lines(.title)),
+        shortcut("부제목", "textformat.size", .lines(.subtitle)),
+        shortcut("글머리 기호", "list.bullet", .lines(.bullet)),
+        shortcut("번호 매기기", "list.number", .lines(.numbered)),
+        shortcut("인용문", "text.quote", .lines(.quote)),
         shortcut("링크", "link", .link),
       ]))
     format.accessibilityIdentifier = "editor.format"
     format.accessibilityLabel = "서식"
     let checklist = UIBarButtonItem(
-      primaryAction: shortcut("체크리스트", "checklist", .prefix("- [ ] ")))
+      primaryAction: shortcut("체크리스트", "checklist", .lines(.checklist)))
     checklist.accessibilityIdentifier = "editor.checklist"
     let dismiss = button("키보드 닫기", "keyboard.chevron.compact.down", "editor.dismissKeyboard") {
       $0.textView.resignFirstResponder()

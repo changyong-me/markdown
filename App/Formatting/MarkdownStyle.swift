@@ -11,7 +11,7 @@ struct MarkdownStyle: Sendable {
 
   private enum Effect: Sendable {
     case heading(Int)
-    case marker, strong, emphasis, strike, inlineCode, codeBlock, link, table
+    case marker, listMarker, strong, emphasis, strike, inlineCode, codeBlock, link, table
   }
 
   let headings: [Heading]
@@ -26,11 +26,16 @@ struct MarkdownStyle: Sendable {
     length = source.utf16.count
   }
 
-  func isCodeBlock(at offset: Int) -> Bool {
-    spans.contains { effect, range in
-      if case .codeBlock = effect { return (range.location...NSMaxRange(range)).contains(offset) }
-      return false
+  func canContinueList(markerAt marker: Int, caret: Int) -> Bool {
+    var hasMarker = false
+    for (effect, range) in spans {
+      switch effect {
+      case .listMarker where range.location == marker: hasMarker = true
+      case .codeBlock where (range.location...NSMaxRange(range)).contains(caret): return false
+      default: break
+      }
     }
+    return hasMarker
   }
 
   private struct Parser {
@@ -136,7 +141,7 @@ struct MarkdownStyle: Sendable {
           let body = self.range(of: item.child(at: 0))
           let end = body?.location ?? NSMaxRange(range)
           if range.location < end {
-            spans.append((.marker, NSRange(range.location..<end)))
+            spans.append((.listMarker, NSRange(range.location..<end)))
           }
           if item.checkbox == .checked, let body {
             spans.append((.strike, body))
@@ -182,7 +187,7 @@ extension MarkdownStyle {
           guard let font = value as? UIFont else { return }
           storage.addAttribute(.font, value: font.adding(trait), range: range)
         }
-      case .marker:
+      case .marker, .listMarker:
         storage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: range)
       case .strike:
         storage.addAttribute(

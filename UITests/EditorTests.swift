@@ -23,7 +23,7 @@ struct EditorTests {
   }
 
   @Test
-  func editsPersistAfterReopeningFromFiles() throws {
+  func editsImportedCopyWithoutChangingOriginal() throws {
     let name = "Note-" + UUID().uuidString.prefix(8)
     let file = URL.temporaryDirectory.appending(component: "\(name).md")
     let source = "# 산책 계획\n\n**만날 곳**은 입구예요.  \n- [ ] 물 챙기기"
@@ -66,5 +66,6 @@ struct EditorTests {
     saved.tap()
     try #require(text.waitForExistence(timeout: 10))
     #expect(text.value as? String == expected + "!")
+    #expect(try Data(contentsOf: file) == Data(source.utf8))
   }
 }
