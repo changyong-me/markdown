@@ -47,6 +47,18 @@ struct MarkdownEditTests {
   }
 
   @Test
+  func italicTogglesIndependentlyInsideBoldText() {
+    let bold = "**중요**"
+    let range = (bold as NSString).range(of: "중요")
+    let italic = MarkdownEdit.apply(.surround("*"), to: bold, selection: range)
+    let both = italic.applied(to: bold)
+    #expect(both == "***중요***")
+    let undo = MarkdownEdit.apply(.surround("*"), to: both, selection: italic.selection)
+    #expect(undo.applied(to: both) == bold)
+    #expect(undo.selection == range)
+  }
+
+  @Test
   func changesOnlySelectedLines() {
     let source = "앞\r\n  - 한글\r\n끝\r\n뒤"
     let selected = (source as NSString).range(of: "한글\r\n끝")

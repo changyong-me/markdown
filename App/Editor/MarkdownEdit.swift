@@ -18,14 +18,22 @@ struct MarkdownEdit {
     switch command {
     case .surround(let marker):
       let width = marker.utf16.count
-      if selection.location >= width, NSMaxRange(selection) + width <= text.length {
-        let extended = NSRange(
-          location: selection.location - width, length: selection.length + 2 * width)
-        if text.substring(with: extended) == marker + selected + marker {
-          return Self(
-            range: extended, replacement: selected,
-            selection: NSRange(location: extended.location, length: selection.length))
+
+      func wrapped(in delimiter: String) -> NSRange? {
+        let count = delimiter.utf16.count
+        guard selection.location >= count, NSMaxRange(selection) + count <= text.length else {
+          return nil
         }
+        let range = NSRange(
+          location: selection.location - count, length: selection.length + 2 * count)
+        return text.substring(with: range) == delimiter + selected + delimiter ? range : nil
+      }
+
+      let boldOnly = marker == "*" && wrapped(in: "**") != nil && wrapped(in: "***") == nil
+      if !boldOnly, let extended = wrapped(in: marker) {
+        return Self(
+          range: extended, replacement: selected,
+          selection: NSRange(location: extended.location, length: selection.length))
       }
       return Self(
         range: selection, replacement: marker + selected + marker,
