@@ -80,6 +80,9 @@ struct MarkdownFormatterTests {
     "```swift\n\nlet x = 1  \n\n```",
     "    #   코드\n    *   코드",
     "> ```\n>\n> #   코드\n>\n> ```",
+    "* 하나\n\n* 둘",
+    "> *  항목\n>\n> *  항목2",
+    "- # Foo\n- Bar\n  ---\n  baz",
     "`` a`b ``",
     "<pre>\n  __그대로__\n</pre>",
     "[링크](a.md \"설명\")와 ![사진](cat.jpg \"제목\")",
@@ -111,6 +114,21 @@ struct MarkdownFormatterTests {
   ])
   func keepsFrontMatterSeparateFromMarkdown(header: String) throws {
     try check(header + "#   본문", header + "# 본문")
+  }
+
+  @Test(arguments: [
+    "---\n\n```markdown\n---\n#   코드\n```",
+    "---\n\n<pre>\n---\n#   코드\n</pre>",
+    "+++\n\n```toml\n+++\n#   코드\n```",
+  ])
+  func ignoresFrontMatterMarkersInsideCodeAndHTML(prefix: String) throws {
+    try check(prefix + "\n\n#   본문", prefix + "\n\n# 본문")
+  }
+
+  @Test
+  func keepsThematicBreaksFromCreatingFrontMatter() throws {
+    try check("***\n\ntitle: 문서\n\n***\n\n#   본문", "***\n\ntitle: 문서\n\n***\n\n# 본문")
+    try check("---\n\n#   문서\n\n***\n\n#   본문", "---\n\n# 문서\n\n***\n\n# 본문")
   }
 
   @Test(arguments: ["", " \t\n\n", "[미사용]: a.md\n", "```\n#   코드\n\n"])

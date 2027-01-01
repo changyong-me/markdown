@@ -58,6 +58,8 @@ enum MarkdownFormatter {
   private static func format(
     _ block: Markup, original: Substring, newline: String, hasDefinitions: Bool
   ) -> String {
+    // Rewriting a separator as --- can create a front matter boundary.
+    if block is ThematicBreak { return String(original) }
     // Definitions may be folded into a paragraph's source range without an AST node.
     guard !original.contains("]:"), !original.contains("\0"), !preserveSource(of: block)
     else { return String(original) }
@@ -70,6 +72,11 @@ enum MarkdownFormatter {
       .drop(while: isLineEnding)
       .replacingOccurrences(of: "\n", with: newline)
     guard formatted != original else { return String(original) }
+
+    // swift-markdown drops list tightness, so structure alone misses blank line changes.
+    if containsList(block), blankLines(in: original) != blankLines(in: formatted[...]) {
+      return String(original)
+    }
 
     // A reference link would become an inline link. Check whether the block needs
     // definitions from elsewhere in the document to resolve its links.
@@ -84,6 +91,16 @@ enum MarkdownFormatter {
     let parsed = Document(parsing: source, options: .disableSmartOpts)
     guard parsed.childCount == 1, let replacement = parsed.child(at: 0) else { return false }
     return block.hasSameStructure(as: replacement)
+  }
+
+  private static func containsList(_ block: Markup) -> Bool {
+    if block is ListItemContainer { return true }
+    return block is BlockQuote && block.children.contains(where: containsList)
+  }
+
+  private static func blankLines(in source: Substring) -> [Int] {
+    let lines = source.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
+    return lines.indices.filter { lines[$0].allSatisfy { isBlank($0) || $0 == ">" } }
   }
 
   private static func preserveSource(of node: Markup) -> Bool {
@@ -105,7 +122,14 @@ enum MarkdownFormatter {
       // An indented separator can be part of a YAML multiline value.
       guard lines[index].first?.isWhitespace == false else { continue }
       let line = lines[index].trimmingCharacters(in: .whitespaces)
-      if line == marker || (marker == "---" && line == "...") { return index + 1 }
+      guard line == marker || (marker == "---" && line == "...") else { continue }
+
+      // A marker inside a fence or raw HTML belongs to that block, not the header.
+      let prefix = lines[...index].joined(separator: "\n")
+      let document = Document(parsing: prefix, options: .disableSmartOpts)
+      var blocks = document.children.reversed().makeIterator()
+      let last = blocks.next()
+      return last is CodeBlock || last is HTMLBlock ? 0 : index + 1
     }
     return 0
   }
