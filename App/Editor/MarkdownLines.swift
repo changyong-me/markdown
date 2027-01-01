@@ -60,8 +60,10 @@ extension MarkdownEdit {
       }
     }
 
+    var symbol: Substring { marker.prefix { !$0.isWhitespace } }
+    var separator: String { marker.last?.isWhitespace == true ? "" : " " }
+
     var next: String {
-      let symbol = marker.prefix { !$0.isWhitespace }
       let next = number.map { String($0 + 1) + symbol.suffix(1) } ?? String(symbol)
       return String(prefix) + next + (task == nil ? " " : " [ ] ")
     }
@@ -165,7 +167,7 @@ extension MarkdownEdit {
           if let heading {
             replace(heading.opening.prefix(heading.level.rawValue), hashes)
           } else {
-            replace(body.prefix(0), hashes + " ")
+            replace(body.prefix(0), (item?.separator ?? "") + hashes + " ")
           }
         }
       case .quote:
@@ -180,7 +182,7 @@ extension MarkdownEdit {
         } else if !has(format) {
           let marker = format == .bullet ? "-" : "\(number)."
           if let item {
-            replace(item.marker.prefix { !$0.isWhitespace }, marker)
+            replace(item.symbol, marker)
           } else {
             replace(body.prefix(0), marker + " ")
           }
@@ -191,16 +193,18 @@ extension MarkdownEdit {
         } else if item?.task == nil {
           let start = item.map { $0.marker.suffix(0) } ?? body.prefix(0)
           let task = body.prefixMatch(of: /\[[ xX]\](?:[ \t]|$)/) == nil ? "[ ] " : ""
-          replace(start, (item == nil ? "- " : "") + task)
+          replace(start, (item?.separator ?? "- ") + task)
         }
       case .indent, .outdent:
         guard let item else { return }
         let sibling = format == .indent ? syntax.previousItem : syntax.parentItem
-        var spaces = String(sibling?.prefix.dropFirst(item.prefix.count - indent.count) ?? "")
-        if format == .indent, let sibling {
-          spaces += String(repeating: " ", count: sibling.marker.count)
-        }
-        replace(indent, spaces)
+        // A sibling can start beside an ancestor's marker. Align to its column
+        // without copying that marker onto the current line.
+        var column = sibling?.prefix.count ?? 0
+        if format == .indent, let sibling { column += sibling.marker.count }
+        let width = max(0, column - (item.prefix.count - indent.count))
+        let preserved = indent.prefix(width)
+        replace(indent, String(preserved) + String(repeating: " ", count: width - preserved.count))
         // A nested numbered list has to start at 1 to interrupt the preceding paragraph.
         if item.number != nil {
           let base = format == .outdent ? sibling?.number ?? 0 : 0

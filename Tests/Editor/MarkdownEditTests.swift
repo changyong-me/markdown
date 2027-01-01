@@ -118,6 +118,8 @@ struct MarkdownEditTests {
     (MarkdownEdit.LineFormat.checklist, "1. [x] 달걀", "1. 달걀"),
     (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "2) 빵"),
     (MarkdownEdit.LineFormat.checklist, "- [ ]", "- "),
+    (MarkdownEdit.LineFormat.checklist, "-", "- [ ] "),
+    (MarkdownEdit.LineFormat.heading(.h2), "2)", "2) ## "),
     (MarkdownEdit.LineFormat.checklist, "- > 2) [X] 완료", "- > 2) 완료"),
     (MarkdownEdit.LineFormat.numbered, "- > 2) [X] 완료", "- > [X] 완료"),
     (MarkdownEdit.LineFormat.bullet, "- > 2) [X] 완료", "- > - [X] 완료"),
@@ -281,6 +283,21 @@ struct MarkdownEditTests {
   }
 
   @Test
+  func editingSetextInsideAQuotedListKeepsBothContainers() throws {
+    let source = "- > 물 🧊\r\n  > ===\r\n뒤"
+    let selected = (source as NSString).range(of: "🧊")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selected)
+    #expect(context.isActive(.lines(.heading(.h1))))
+    #expect(context.isActive(.lines(.quote)))
+    let edit = try #require(context.edit(.lines(.heading(.h4))))
+    let result = "- > #### 물 🧊\r\n뒤"
+    #expect(edit.applied(to: source) == result)
+    #expect(edit.selection == (result as NSString).range(of: "🧊"))
+    let unquoted = try #require(context.edit(.lines(.quote)))
+    #expect(unquoted.applied(to: source) == "- 물 🧊\r\n  ===\r\n뒤")
+  }
+
+  @Test
   func preservesMultilineSetextTitleAndAvoidsMixedEdits() throws {
     let source = "> 첫째\n> 둘째\n> ===\n본문"
     let selection = (source as NSString).range(of: "둘째")
@@ -372,6 +389,7 @@ struct MarkdownEditTests {
     ("- 물\n- 빵", "- 물\n  - 빵"),
     ("> - 물\n> - 빵", "> - 물\n>   - 빵"),
     ("- > 1. 물\r\n  > 2. 빵", "- > 1. 물\r\n  >    1. 빵"),
+    ("- 1. 물\n  2. 빵", "- 1. 물\n     1. 빵"),
   ])
   func indentationCreatesARealNestedItem(source: String, nested: String) throws {
     let end = NSRange(location: source.utf16.count, length: 0)
