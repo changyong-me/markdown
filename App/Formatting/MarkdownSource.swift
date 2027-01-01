@@ -1,13 +1,15 @@
 import Foundation
 import Markdown
 
-/// Maps swift-markdown's one-based UTF-8 positions to the original TextKit string.
+/// A parsed document with swift-markdown's UTF-8 positions mapped to the original TextKit string.
 struct MarkdownSource {
   let lines: [Substring]
   let source: String
+  let document: Markdown.Document
 
   init(_ source: String) {
     self.source = source
+    document = Markdown.Document(parsing: source, options: .disableSmartOpts)
     lines = source.split(omittingEmptySubsequences: false) {
       $0 == "\n" || $0 == "\r" || $0 == "\r\n"
     }
@@ -28,8 +30,17 @@ struct MarkdownSource {
     return lines[row - 1].startIndex.utf16Offset(in: source)
   }
 
+  private func bounds(of node: Markup?) -> SourceRange? {
+    guard let range = node?.range else { return nil }
+    // cmark can include the line after a quote or list item when its fence ends implicitly.
+    if node is CodeBlock, let container = node?.parent?.range {
+      return range.clamped(to: container)
+    }
+    return range
+  }
+
   func range(of node: Markup?) -> NSRange? {
-    guard let bounds = node?.range,
+    guard let bounds = bounds(of: node),
       let start = index(bounds.lowerBound), let end = index(bounds.upperBound), start < end
     else { return nil }
     if let heading = node as? Heading {
@@ -53,7 +64,7 @@ struct MarkdownSource {
   }
 
   func fencedContent(of block: CodeBlock) -> NSRange? {
-    guard let bounds = block.range, let start = index(bounds.lowerBound) else { return nil }
+    guard let bounds = bounds(of: block), let start = index(bounds.lowerBound) else { return nil }
     let raw = source[start...]
     guard raw.hasPrefix("```") || raw.hasPrefix("~~~") else { return nil }
     let first = bounds.lowerBound.line
@@ -62,7 +73,6 @@ struct MarkdownSource {
     // A closing fence occupies a source line of its own, outside that body.
     let bodyLines = block.code.utf8.count(where: { $0 == 10 })
     guard last - first == bodyLines + 1 else { return nil }
-    // A containing quote or list can end implicitly on an unrelated line.
     let closing = lines[last - 1].drop { $0 == " " || $0 == "\t" || $0 == ">" }
     guard closing.hasPrefix(raw.prefix { $0 == raw.first }) else { return nil }
     var bodyStart = lines[first].startIndex

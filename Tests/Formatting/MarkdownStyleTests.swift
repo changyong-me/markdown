@@ -5,14 +5,26 @@ import UIKit
 
 @MainActor
 struct MarkdownStyleTests {
-  private let traits = UITraitCollection(preferredContentSizeCategory: .large)
+  private let view: UITextView
+  private let renderer: MarkdownStyle.Renderer
+
+  init() {
+    let view = UITextView(usingTextLayoutManager: true)
+    view.traitOverrides.preferredContentSizeCategory = .large
+    self.view = view
+    renderer = MarkdownStyle.Renderer(view)
+  }
+
+  private func render(_ source: String) -> NSTextStorage {
+    view.text = source
+    renderer.render()
+    return view.textStorage
+  }
 
   @Test(arguments: ["\n", "\r\n", "\r"])
   func stylesUseOriginalUTF16Positions(newline: String) throws {
     let source = ["👩🏽‍💻 메모", "", "## 제주 **바다**", "", "한글 🐋 ***waves***"].joined(separator: newline)
-    let style = MarkdownStyle(source: source)
-    let storage = NSTextStorage(string: source)
-    style.apply(to: storage, traits: traits)
+    let storage = render(source)
 
     #expect(storage.string.utf8.elementsEqual(source.utf8))
     #expect(storage.value(.foregroundColor, at: "##") as? UIColor == .secondaryLabel)
@@ -20,7 +32,8 @@ struct MarkdownStyleTests {
     let body = try #require(storage.value(.font, at: "메모") as? UIFont)
     #expect(
       title.pointSize
-        == UIFont.preferredFont(forTextStyle: .title2, compatibleWith: traits).pointSize)
+        == UIFont.preferredFont(forTextStyle: .title2, compatibleWith: view.traitCollection)
+        .pointSize)
     #expect(title.pointSize > body.pointSize)
     #expect((storage.value(.font, at: "바다") as? UIFont)?.pointSize == title.pointSize)
     let nested = try #require(storage.value(.font, at: "waves") as? UIFont)
@@ -31,13 +44,11 @@ struct MarkdownStyleTests {
   func setextHeadingEndsAtItsUnderline(newline: String) throws {
     let heading = "제목" + newline + "---"
     let source = heading + newline + "본문"
-    let storage = NSTextStorage(string: source)
-    let style = MarkdownStyle(source: source)
-    style.apply(to: storage, traits: traits)
+    let storage = render(source)
 
-    let title = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: traits)
+    let title = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: view.traitCollection)
     #expect((storage.value(.font, at: "---") as? UIFont)?.pointSize == title.pointSize)
-    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
     let actual = try #require(storage.value(.font, at: "본문") as? UIFont)
     #expect(actual.pointSize == body.pointSize)
     #expect(!actual.fontDescriptor.symbolicTraits.contains(.traitBold))
@@ -56,8 +67,7 @@ struct MarkdownStyleTests {
 
       ![사진](./image.jpg) [출처](a) https://example.org
       """
-    let storage = NSTextStorage(string: source)
-    MarkdownStyle(source: source).apply(to: storage, traits: traits)
+    let storage = render(source)
 
     #expect(storage.string == source)
     #expect(storage.value(.strikethroughStyle, at: "todo") == nil)
@@ -85,9 +95,7 @@ struct MarkdownStyleTests {
       ```
       - composing
       """
-    let storage = NSTextStorage(string: source)
-    let style = MarkdownStyle(source: source)
-    style.apply(to: storage, traits: traits)
+    let storage = render(source)
 
     let code = storage.value(.font, at: "ignore") as? UIFont
     #expect(code?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true)
@@ -99,13 +107,30 @@ struct MarkdownStyleTests {
     #expect(storage.value(.backgroundColor, at: "composing") != nil)
   }
 
+  @Test(arguments: [
+    "> ```swift\n> 코드", "- ```swift\n  코드", "> ```swift\n> 코드\n> ```", "- ```swift\n  코드\n  ```",
+  ])
+  func codeStyleStopsWhenItsQuoteOrListEnds(block: String) throws {
+    let view = UITextView(usingTextLayoutManager: true)
+    let renderer = MarkdownStyle.Renderer(view)
+    view.text = block + "\n본문"
+    renderer.render()
+    let storage = view.textStorage
+    #expect(storage.value(.backgroundColor, at: "코드") != nil)
+    #expect(storage.value(.backgroundColor, at: "본문") == nil)
+    view.selectedRanges = [NSRange(location: storage.length, length: 0)]
+    renderer.updateSelection()
+    let font = try #require(view.typingAttributes[.font] as? UIFont)
+    #expect(!font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+    #expect(view.typingAttributes[.backgroundColor] == nil)
+  }
+
   @Test
   func removingDelimitersRestoresBodyAttributes() {
-    let storage = NSTextStorage(string: "~~word~~")
-    MarkdownStyle(source: storage.string).apply(to: storage, traits: traits)
+    let storage = render("~~word~~")
     #expect(storage.value(.strikethroughStyle, at: "word") != nil)
     storage.deleteCharacters(in: NSRange(0..<2))
-    MarkdownStyle(source: storage.string).apply(to: storage, traits: traits)
+    renderer.render()
     #expect(storage.value(.strikethroughStyle, at: "word") == nil)
   }
 }

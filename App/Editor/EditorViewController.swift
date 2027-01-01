@@ -128,25 +128,20 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   func textView(
     _ textView: UITextView, shouldChangeTextInRanges ranges: [NSValue], replacementText text: String
   ) -> Bool {
-    guard text == "\n", ranges.count == 1, let range = ranges.first?.rangeValue,
-      textView.markedTextRange == nil
-    else { return true }
-    let source = textView.textStorage.string
-    guard
-      let edit = MarkdownEdit.lineBreak(
-        in: source, selection: range,
-        style: styles.current ?? MarkdownStyle(source: source))
+    guard text == "\n", textView.markedTextRange == nil,
+      let edit = commandContext(in: ranges.map(\.rangeValue))?.lineBreak()
     else { return true }
     perform(edit)
     return false
   }
 
-  private func commandContext() -> MarkdownEdit.Context? {
-    guard textView.isEditable, textView.selectedRanges.count == 1,
-      let selection = textView.selectedRanges.first, selection.location != NSNotFound,
+  private func commandContext(in ranges: [NSRange]? = nil) -> MarkdownEdit.Context? {
+    let ranges = ranges ?? textView.selectedRanges
+    guard textView.isEditable, ranges.count == 1,
+      let selection = ranges.first, selection.location != NSNotFound,
       NSMaxRange(selection) <= textView.textStorage.length
     else { return nil }
-    return MarkdownEdit.Context(source: textView.textStorage.string, selection: selection)
+    return MarkdownEdit.Context(document: styles.documentForEditing(), selection: selection)
   }
 
   private func apply(_ command: MarkdownEdit.Command) {

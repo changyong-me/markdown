@@ -20,11 +20,18 @@ struct MarkdownEditTests {
     ("- [ ]", ""),
     ("> 3) [x] 물", "> 3) [x] 물\n> 4) [ ] "),
     ("> - [ ] ", "> "),
+    ("- > ## 제목", "- > ## 제목\n- "),
+    ("> - ## 제목", "> - ## 제목\n> - "),
+    ("- > 2) ## 제목", "- > 2) ## 제목\n- > 3) "),
+    ("- > 2) [X] 완료", "- > 2) [X] 완료\n- > 3) [ ] "),
+    ("- > 2) [ ] ", "- > "),
+    ("- > - > ## 제목", "- > - > ## 제목\n- > - "),
+    ("🧭\r\n\r\n> + 2) [x] 완료", "🧭\r\n\r\n> + 2) [x] 완료\r\n> + 3) [ ] "),
   ])
   func returnKey(source: String, expected: String) throws {
     let caret = NSRange(location: source.utf16.count, length: 0)
     let edit = try #require(
-      MarkdownEdit.lineBreak(in: source, selection: caret, style: MarkdownStyle(source: source)))
+      MarkdownEdit.Context(document: MarkdownSource(source), selection: caret).lineBreak())
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(location: expected.utf16.count, length: 0))
   }
@@ -36,7 +43,7 @@ struct MarkdownEditTests {
   func keepsDefaultReturnInCodeAndOutsideLists(source: String) {
     let end = NSRange(location: source.utf16.count, length: 0)
     #expect(
-      MarkdownEdit.lineBreak(in: source, selection: end, style: MarkdownStyle(source: source))
+      MarkdownEdit.Context(document: MarkdownSource(source), selection: end).lineBreak()
         == nil)
   }
 
@@ -44,8 +51,8 @@ struct MarkdownEditTests {
   func keepsDefaultReturnWhenReplacingText() {
     let item = "- 우유"
     #expect(
-      MarkdownEdit.lineBreak(
-        in: item, selection: NSRange(2..<4), style: MarkdownStyle(source: item)) == nil)
+      MarkdownEdit.Context(document: MarkdownSource(item), selection: NSRange(2..<4)).lineBreak()
+        == nil)
   }
 
   @Test
@@ -53,12 +60,14 @@ struct MarkdownEditTests {
     let original = "한글 🧑‍💻 문서"
     let range = (original as NSString).range(of: "🧑‍💻")
     let bold = try #require(
-      MarkdownEdit.Context(source: original, selection: range).edit(.surround(.bold)))
+      MarkdownEdit.Context(document: MarkdownSource(original), selection: range).edit(
+        .surround(.bold)))
     let result = bold.applied(to: original)
     #expect(result == "한글 **🧑‍💻** 문서")
     #expect((result as NSString).substring(with: bold.selection) == "🧑‍💻")
     let plain = try #require(
-      MarkdownEdit.Context(source: result, selection: bold.selection).edit(.surround(.bold)))
+      MarkdownEdit.Context(document: MarkdownSource(result), selection: bold.selection).edit(
+        .surround(.bold)))
     #expect(plain.applied(to: result) == original)
     #expect(plain.selection == range)
   }
@@ -68,11 +77,13 @@ struct MarkdownEditTests {
     let bold = "**중요**"
     let range = (bold as NSString).range(of: "중요")
     let italic = try #require(
-      MarkdownEdit.Context(source: bold, selection: range).edit(.surround(.italic)))
+      MarkdownEdit.Context(document: MarkdownSource(bold), selection: range).edit(
+        .surround(.italic)))
     let both = italic.applied(to: bold)
     #expect(both == "***중요***")
     let undo = try #require(
-      MarkdownEdit.Context(source: both, selection: italic.selection).edit(.surround(.italic)))
+      MarkdownEdit.Context(document: MarkdownSource(both), selection: italic.selection).edit(
+        .surround(.italic)))
     #expect(undo.applied(to: both) == bold)
     #expect(undo.selection == range)
   }
@@ -82,7 +93,8 @@ struct MarkdownEditTests {
     let source = "앞\r\n  - 한글\r\n끝\r\n뒤"
     let selected = (source as NSString).range(of: "한글\r\n끝")
     let edit = try #require(
-      MarkdownEdit.Context(source: source, selection: selected).edit(.lines(.checklist)))
+      MarkdownEdit.Context(document: MarkdownSource(source), selection: selected).edit(
+        .lines(.checklist)))
     #expect(edit.applied(to: source) == "앞\r\n  - [ ] 한글\r\n- [ ] 끝\r\n뒤")
   }
 
@@ -95,7 +107,7 @@ struct MarkdownEditTests {
   ])
   func removesTheOriginalDelimiters(mark: MarkdownEdit.InlineMark, source: String) throws {
     let selection = (source as NSString).range(of: "내용")
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     #expect(context.isActive(.surround(mark)))
     let edit = try #require(context.edit(.surround(mark)))
     #expect(edit.applied(to: source) == "내용")
@@ -106,6 +118,18 @@ struct MarkdownEditTests {
     (MarkdownEdit.LineFormat.checklist, "1. [x] 달걀", "1. 달걀"),
     (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "2) 빵"),
     (MarkdownEdit.LineFormat.checklist, "- [ ]", "- "),
+    (MarkdownEdit.LineFormat.checklist, "- > 2) [X] 완료", "- > 2) 완료"),
+    (MarkdownEdit.LineFormat.numbered, "- > 2) [X] 완료", "- > [X] 완료"),
+    (MarkdownEdit.LineFormat.bullet, "- > 2) [X] 완료", "- > - [X] 완료"),
+    (MarkdownEdit.LineFormat.quote, "> > ## 제목", "> ## 제목"),
+    (MarkdownEdit.LineFormat.quote, "- > - > ## 제목", "- - > ## 제목"),
+    (MarkdownEdit.LineFormat.quote, "> 첫째\n이어서", "첫째\n이어서"),
+    (MarkdownEdit.LineFormat.body, "- > - > ## 제목", "- > - > 제목"),
+    (MarkdownEdit.LineFormat.heading(.h3), "- > - > 제목", "- > - > ### 제목"),
+    (MarkdownEdit.LineFormat.body, "## 제목\\#", "제목\\#"),
+    (MarkdownEdit.LineFormat.body, "## ###", ""),
+    (MarkdownEdit.LineFormat.body, "## 제목 ##\r\n> ## 본문 ###", "제목\r\n> 본문"),
+    (MarkdownEdit.LineFormat.heading(.h3), "##  제목 ###  ", "###  제목 ###  "),
     (
       MarkdownEdit.LineFormat.checklist, "1. [x] 달걀\r\n2) [X] 빵\r\n물",
       "1. [x] 달걀\r\n2) [X] 빵\r\n- [ ] 물"
@@ -130,21 +154,86 @@ struct MarkdownEditTests {
     format: MarkdownEdit.LineFormat, source: String, expected: String
   ) throws {
     let edit = try #require(
-      MarkdownEdit.Context(source: source, selection: NSRange(0..<source.utf16.count)).edit(
+      MarkdownEdit.Context(
+        document: MarkdownSource(source), selection: NSRange(0..<source.utf16.count)
+      ).edit(
         .lines(format)))
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(0..<expected.utf16.count))
   }
 
+  @Test(arguments: [
+    (MarkdownEdit.LineFormat.bullet, "- > ", "- ", "> ", "1. > "),
+    (MarkdownEdit.LineFormat.bullet, "> - ", "- ", "> ", "> 1. "),
+    (MarkdownEdit.LineFormat.numbered, "- > 2) ", "- 2) ", "- > ", "- > - "),
+  ])
+  func editsEachBlockAtItsOwnMarker(
+    list: MarkdownEdit.LineFormat, prefix: String, unquoted: String, unlisted: String,
+    converted: String
+  ) throws {
+    let title = "제목 🧑‍💻"
+    let source = "앞🍐\r\n\r\n" + prefix + "## " + title
+    let selection = (source as NSString).range(of: title)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    #expect(context.isActive(.lines(.heading(.h2))))
+    #expect(!context.isActive(.lines(.body)))
+    #expect(context.isActive(.lines(.quote)))
+    #expect(context.isActive(.lines(list)))
+    #expect(!context.canApply(.lines(.checklist)))
+    let cases: [(MarkdownEdit.LineFormat, String)] = [
+      (.body, prefix), (.heading(.h2), prefix), (.heading(.h3), prefix + "### "),
+      (.quote, unquoted + "## "), (list, unlisted + "## "),
+      (list == .bullet ? .numbered : .bullet, converted + "## "),
+    ]
+    for (format, expected) in cases {
+      let edit = try #require(context.edit(.lines(format)))
+      let result = "앞🍐\r\n\r\n" + expected + title
+      #expect(edit.applied(to: source) == result)
+      #expect(edit.selection == (result as NSString).range(of: title))
+    }
+  }
+
+  @Test(arguments: ["제목 🥖", "제목 #해시", "제목 \\#", "제목 **굵게**"])
+  func removesOnlyHeadingDelimiters(title: String) throws {
+    let source = "> - ## " + title + " ###  "
+    let selection = (source as NSString).range(of: title)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    let body = try #require(context.edit(.lines(.body)))
+    let expected = "> - " + title + "  "
+    #expect(body.applied(to: source) == expected)
+    #expect(body.selection == (expected as NSString).range(of: title))
+  }
+
+  @Test
+  func lazyQuoteContinuationDoesNotEditAnUnselectedMarker() {
+    let source = "> 첫째\n이어서"
+    let selection = (source as NSString).range(of: "이어서")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    #expect(context.isActive(.lines(.quote)))
+    #expect(!context.canApply(.lines(.quote)))
+    #expect(context.edit(.lines(.quote)) == nil)
+  }
+
+  @Test
+  func lineSeparatorInProseDoesNotStartAnotherMarkdownBlock() throws {
+    let source = "앞\u{2028}## 제목"
+    let selected = (source as NSString).range(of: "제목")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selected)
+    #expect(context.isActive(.lines(.body)))
+    #expect(!context.isActive(.lines(.heading(.h2))))
+    let edit = try #require(context.edit(.lines(.quote)))
+    #expect(edit.applied(to: source) == "> " + source)
+  }
+
   @Test
   func keepsListLikeTextOutsideListItems() throws {
     let source = "일정\n2027. 1. 1."
-    let date = MarkdownEdit.Context(source: source, selection: NSRange(3..<3))
+    let date = MarkdownEdit.Context(document: MarkdownSource(source), selection: NSRange(3..<3))
     #expect(!date.isActive(.lines(.numbered)))
     let numbered = try #require(date.edit(.lines(.numbered)))
     #expect(numbered.applied(to: source) == "일정\n1. 2027. 1. 1.")
 
-    let rule = MarkdownEdit.Context(source: "* * *", selection: NSRange(0..<0))
+    let rule = MarkdownEdit.Context(document: MarkdownSource("* * *"), selection: NSRange(0..<0))
     #expect(!rule.isActive(.lines(.bullet)))
     #expect(rule.edit(.lines(.bullet))?.replacement == "- * * *")
   }
@@ -154,7 +243,8 @@ struct MarkdownEditTests {
     let source = "앞\r\n> 2) [X] 빵 🥖"
     let selected = (source as NSString).range(of: "빵 🥖")
     let edit = try #require(
-      MarkdownEdit.Context(source: source, selection: selected).edit(.lines(.checklist)))
+      MarkdownEdit.Context(document: MarkdownSource(source), selection: selected).edit(
+        .lines(.checklist)))
     let result = edit.applied(to: source)
     #expect(result == "앞\r\n> 2) 빵 🥖")
     #expect((result as NSString).substring(with: edit.selection) == "빵 🥖")
@@ -165,7 +255,7 @@ struct MarkdownEditTests {
     let title = "**제목 🧑‍💻**"
     let source = [title, "---", "본문"].joined(separator: newline)
     let selection = (source as NSString).range(of: "🧑‍💻")
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     #expect(context.isActive(.lines(.heading(.h2))))
     #expect(!context.isActive(.lines(.body)))
     #expect(!context.canApply(.lines(.checklist)))
@@ -178,7 +268,7 @@ struct MarkdownEditTests {
     #expect(quote.selection == (quoted as NSString).range(of: "🧑‍💻"))
 
     let underline = (quoted as NSString).range(of: "---")
-    let inside = MarkdownEdit.Context(source: quoted, selection: underline)
+    let inside = MarkdownEdit.Context(document: MarkdownSource(quoted), selection: underline)
     #expect(inside.isActive(.lines(.heading(.h2))))
     #expect(inside.isActive(.lines(.quote)))
     let unquote = try #require(inside.edit(.lines(.quote)))
@@ -194,20 +284,21 @@ struct MarkdownEditTests {
   func preservesMultilineSetextTitleAndAvoidsMixedEdits() throws {
     let source = "> 첫째\n> 둘째\n> ===\n본문"
     let selection = (source as NSString).range(of: "둘째")
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     #expect(context.isActive(.lines(.heading(.h1))))
     let heading = try #require(context.edit(.lines(.heading(.h2))))
     #expect(heading.applied(to: source) == "> 첫째\n> 둘째\n> ---\n본문")
     #expect(heading.selection == selection)
     #expect(!context.canApply(.lines(.heading(.h3))))
-    let mixed = MarkdownEdit.Context(source: source, selection: NSRange(0..<source.utf16.count))
+    let mixed = MarkdownEdit.Context(
+      document: MarkdownSource(source), selection: NSRange(0..<source.utf16.count))
     #expect(mixed.edit(.lines(.body)) == nil)
   }
 
   @Test
   func leavesStandaloneThematicBreakOutsideHeading() throws {
     let source = "제목\n\n---\n본문"
-    let context = MarkdownEdit.Context(source: source, selection: NSRange(0..<0))
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: NSRange(0..<0))
     #expect(context.isActive(.lines(.body)))
     let heading = try #require(context.edit(.lines(.heading(.h1))))
     #expect(heading.applied(to: source) == "# 제목\n\n---\n본문")
@@ -219,7 +310,8 @@ struct MarkdownEditTests {
     let range = (source as NSString).range(of: "요")
     let caret = NSRange(location: range.location, length: 0)
     let edit = try #require(
-      MarkdownEdit.Context(source: source, selection: caret).edit(.surround(.bold)))
+      MarkdownEdit.Context(document: MarkdownSource(source), selection: caret).edit(
+        .surround(.bold)))
     #expect(edit.applied(to: source) == "앞 🥐 중요")
     #expect(edit.selection == NSRange(location: caret.location - 2, length: 0))
   }
@@ -234,10 +326,10 @@ struct MarkdownEditTests {
     (MarkdownEdit.Command.codeBlock, "```\n\n```"),
   ])
   func startsFormattingOnAnEmptyLine(command: MarkdownEdit.Command, expected: String) throws {
-    let context = MarkdownEdit.Context(source: "", selection: NSRange(0..<0))
+    let context = MarkdownEdit.Context(document: MarkdownSource(""), selection: NSRange(0..<0))
     let edit = try #require(context.edit(command))
     #expect(edit.replacement == expected)
-    let after = MarkdownEdit.Context(source: expected, selection: edit.selection)
+    let after = MarkdownEdit.Context(document: MarkdownSource(expected), selection: edit.selection)
     #expect(after.isActive(command))
     #expect(after.canApply(command))
     let undo = try #require(after.edit(command))
@@ -248,26 +340,28 @@ struct MarkdownEditTests {
   func emptyStrikethroughBeforeTextDoesNotOpenACodeFence() throws {
     let source = "제목\n본문"
     let command = MarkdownEdit.Command.surround(.strikethrough)
-    let context = MarkdownEdit.Context(source: source, selection: NSRange(0..<0))
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: NSRange(0..<0))
     let edit = try #require(context.edit(command))
     let result = edit.applied(to: source)
     #expect(result == "~~제목\n본문")
     #expect(edit.selection == NSRange(1..<1))
-    let after = MarkdownEdit.Context(source: result, selection: edit.selection)
+    let after = MarkdownEdit.Context(document: MarkdownSource(result), selection: edit.selection)
     #expect(after.isActive(command))
     #expect(after.edit(command)?.applied(to: result) == source)
     let end = NSRange(location: result.utf16.count, length: 0)
-    #expect(!MarkdownEdit.Context(source: result, selection: end).isActive(.codeBlock))
+    #expect(
+      !MarkdownEdit.Context(document: MarkdownSource(result), selection: end).isActive(.codeBlock))
   }
 
   @Test
   func nestedMenuStateReflectsBothIndependentChoices() {
-    let title = MarkdownEdit.Context(source: "> ## 한글", selection: NSRange(6..<6))
+    let title = MarkdownEdit.Context(document: MarkdownSource("> ## 한글"), selection: NSRange(6..<6))
     #expect(title.isActive(.lines(.heading(.h2))))
     #expect(title.isActive(.lines(.quote)))
     #expect(!title.isActive(.lines(.body)))
     #expect(!title.canApply(.lines(.checklist)))
-    let task = MarkdownEdit.Context(source: "1. [x] 할 일", selection: NSRange(8..<8))
+    let task = MarkdownEdit.Context(
+      document: MarkdownSource("1. [x] 할 일"), selection: NSRange(8..<8))
     #expect(task.isActive(.lines(.numbered)))
     #expect(task.isActive(.lines(.checklist)))
     #expect(!task.canApply(.lines(.heading(.h2))))
@@ -277,13 +371,14 @@ struct MarkdownEditTests {
     ("1. 물\n2. [x] 빵", "1. 물\n   1. [x] 빵"),
     ("- 물\n- 빵", "- 물\n  - 빵"),
     ("> - 물\n> - 빵", "> - 물\n>   - 빵"),
+    ("- > 1. 물\r\n  > 2. 빵", "- > 1. 물\r\n  >    1. 빵"),
   ])
   func indentationCreatesARealNestedItem(source: String, nested: String) throws {
     let end = NSRange(location: source.utf16.count, length: 0)
-    let context = MarkdownEdit.Context(source: source, selection: end)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: end)
     let edit = try #require(context.edit(.lines(.indent)))
     #expect(edit.applied(to: source) == nested)
-    let after = MarkdownEdit.Context(source: nested, selection: edit.selection)
+    let after = MarkdownEdit.Context(document: MarkdownSource(nested), selection: edit.selection)
     #expect(!after.canApply(.lines(.indent)))
     let undo = try #require(after.edit(.lines(.outdent)))
     #expect(undo.applied(to: nested) == source)
@@ -292,7 +387,7 @@ struct MarkdownEditTests {
 
   @Test(arguments: ["", "본문", "1. 첫 항목", "- 첫 항목"])
   func indentNeedsAPreviousListItem(source: String) {
-    let context = MarkdownEdit.Context(source: source, selection: NSRange(0..<0))
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: NSRange(0..<0))
     #expect(!context.canApply(.lines(.indent)))
     #expect(context.edit(.lines(.indent)) == nil)
   }
@@ -300,7 +395,7 @@ struct MarkdownEditTests {
   @Test(arguments: ["```swift\n# 제목", "```swift\n", "    # 제목", "~~~\n**굵게**"])
   func excludesMarkdownInsideCode(source: String) {
     let caret = NSRange(location: source.utf16.count, length: 0)
-    let context = MarkdownEdit.Context(source: source, selection: caret)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: caret)
     #expect(context.isActive(.codeBlock))
     #expect(!context.canApply(.codeBlock))
     #expect(!context.isActive(.lines(.heading(.h1))))
@@ -311,20 +406,20 @@ struct MarkdownEditTests {
   @Test
   func protectsTheLeadingIndentOfACodeBlock() {
     let caret = NSRange(1..<1)
-    let code = MarkdownEdit.Context(source: "    # 제목", selection: caret)
+    let code = MarkdownEdit.Context(document: MarkdownSource("    # 제목"), selection: caret)
     #expect(code.isActive(.codeBlock))
     #expect(!code.canApply(.codeBlock))
     #expect(!code.isActive(.lines(.heading(.h1))))
     #expect(!code.canApply(.lines(.body)))
     #expect(code.edit(.lines(.body)) == nil)
-    let title = MarkdownEdit.Context(source: "   # 제목", selection: caret)
+    let title = MarkdownEdit.Context(document: MarkdownSource("   # 제목"), selection: caret)
     #expect(title.edit(.lines(.body))?.replacement == "   제목")
   }
 
   @Test
   func keepsBackticksIntactWhenTheCaretSplitsADelimiter() {
     let source = "``함수`값``"
-    let context = MarkdownEdit.Context(source: source, selection: NSRange(1..<1))
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: NSRange(1..<1))
     #expect(!context.isActive(.surround(.inlineCode)))
     #expect(context.edit(.surround(.inlineCode)) == nil)
   }
@@ -333,7 +428,7 @@ struct MarkdownEditTests {
   func cannotSplitAnInlineCodeSpan(selected: String) {
     let source = "앞`코드`뒤"
     let selection = (source as NSString).range(of: selected)
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     for command in [MarkdownEdit.Command.surround(.bold), .surround(.inlineCode), .link, .image] {
       #expect(!context.canApply(command))
       #expect(context.edit(command) == nil)
@@ -349,7 +444,7 @@ struct MarkdownEditTests {
   func formatsBesideOrAroundWholeCodeSpans(selected: String, expected: String) throws {
     let source = "앞`코드`뒤"
     let selection = (source as NSString).range(of: selected)
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     let edit = try #require(context.edit(.surround(.bold)))
     #expect(edit.applied(to: source) == expected)
   }
@@ -358,7 +453,7 @@ struct MarkdownEditTests {
   func cannotMergeBackticksWithAnAdjacentSpan(selected: String) {
     let source = "앞`코드`뒤"
     let selection = (source as NSString).range(of: selected)
-    let context = MarkdownEdit.Context(source: source, selection: selection)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
     #expect(!context.canApply(.surround(.inlineCode)))
     #expect(context.edit(.surround(.inlineCode)) == nil)
   }
@@ -367,7 +462,7 @@ struct MarkdownEditTests {
   func removingNestedFencesPreservesEachQuotePrefixOnce(newline: String) throws {
     let source = ["> > ```swift", "> > 코드", "> > 계속", "> > ```"].joined(separator: newline)
     let selected = (source as NSString).range(of: "코드")
-    let context = MarkdownEdit.Context(source: source, selection: selected)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selected)
     let edit = try #require(context.edit(.codeBlock))
     let result = edit.applied(to: source)
     #expect(result == "> > 코드" + newline + "> > 계속")
@@ -378,18 +473,19 @@ struct MarkdownEditTests {
   func wrapsCodeWithSafeDelimitersAndUnwrapsFromTheCaret() throws {
     let source = "앞\r\n함수`값"
     let range = (source as NSString).range(of: "함수`값")
-    let context = MarkdownEdit.Context(source: source, selection: range)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: range)
     let inline = try #require(context.edit(.surround(.inlineCode)))
     #expect(inline.applied(to: source) == "앞\r\n``함수`값``")
     let caret = NSRange(location: inline.selection.location + 1, length: 0)
-    let inCode = MarkdownEdit.Context(source: inline.applied(to: source), selection: caret)
+    let inCode = MarkdownEdit.Context(
+      document: MarkdownSource(inline.applied(to: source)), selection: caret)
     #expect(inCode.isActive(.surround(.inlineCode)))
     #expect(!inCode.canApply(.surround(.italic)))
     #expect(inCode.edit(.surround(.inlineCode))?.replacement == "함수`값")
     let block = try #require(context.edit(.codeBlock))
     let wrapped = block.applied(to: source)
     #expect(wrapped == "앞\r\n```\r\n함수`값\r\n```")
-    let code = MarkdownEdit.Context(source: wrapped, selection: block.selection)
+    let code = MarkdownEdit.Context(document: MarkdownSource(wrapped), selection: block.selection)
     let unwrapped = try #require(code.edit(.codeBlock))
     #expect(unwrapped.applied(to: wrapped) == source)
     #expect(unwrapped.selection == range)
@@ -399,7 +495,7 @@ struct MarkdownEditTests {
   func separatesThematicBreakFromThePrecedingParagraph() throws {
     let source = "제목 아님\r\n"
     let end = NSRange(location: source.utf16.count, length: 0)
-    let context = MarkdownEdit.Context(source: source, selection: end)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: end)
     let edit = try #require(context.edit(.thematicBreak))
     #expect(edit.applied(to: source) == "제목 아님\r\n\r\n---\r\n\r\n")
   }
@@ -408,11 +504,12 @@ struct MarkdownEditTests {
   func selectingTheFirstOfTwoAdjacentLinksCannotCreateANestedLink() throws {
     let source = "앞[첫째](a)[둘째](b)"
     let first = (source as NSString).range(of: "[첫째](a)")
-    let context = MarkdownEdit.Context(source: source, selection: first)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: first)
     #expect(!context.canApply(.link))
     #expect(context.edit(.link) == nil)
 
-    let before = MarkdownEdit.Context(source: source, selection: NSRange(0..<first.location))
+    let before = MarkdownEdit.Context(
+      document: MarkdownSource(source), selection: NSRange(0..<first.location))
     let edit = try #require(before.edit(.link))
     #expect(edit.applied(to: source) == "[앞]()[첫째](a)[둘째](b)")
   }
@@ -421,11 +518,13 @@ struct MarkdownEditTests {
   func positionsCaretInsideLink() throws {
     let text = "🌙"
     let link = try #require(
-      MarkdownEdit.Context(source: text, selection: NSRange(0..<text.utf16.count)).edit(.link))
+      MarkdownEdit.Context(document: MarkdownSource(text), selection: NSRange(0..<text.utf16.count))
+        .edit(.link))
     #expect(link.applied(to: text) == "[🌙]()")
     #expect(link.selection == NSRange(location: 5, length: 0))
     let image = try #require(
-      MarkdownEdit.Context(source: text, selection: NSRange(0..<text.utf16.count)).edit(.image))
+      MarkdownEdit.Context(document: MarkdownSource(text), selection: NSRange(0..<text.utf16.count))
+        .edit(.image))
     #expect(image.applied(to: text) == "![🌙]()")
     #expect(image.selection == NSRange(location: 6, length: 0))
   }

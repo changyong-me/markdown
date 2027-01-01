@@ -4,6 +4,25 @@ import XCUIAutomation
 
 extension EditorTests {
   @Test
+  func editsAQuotedHeadingInAListThroughTheKeyboardToolbar() throws {
+    try withImportedText("- > ## 제목") { app, text, _ in
+      text.tap()
+      let paragraph = app.buttons["editor.paragraph"]
+      try #require(paragraph.waitForExistence(timeout: 10))
+      paragraph.tap()
+      app.buttons["editor.body"].tap()
+      #expect(text.value as? String == "- > 제목")
+      paragraph.tap()
+      app.buttons["editor.quote"].tap()
+      #expect(text.value as? String == "- 제목")
+      app.buttons["editor.menu"].tap()
+      app.buttons["editor.undo"].tap()
+      #expect(text.value as? String == "- > 제목")
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  @Test
   func undoAndRedoKeepChecklistStateAcrossKeyboardDismissal() throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     try Data("map".utf8).write(to: file)
