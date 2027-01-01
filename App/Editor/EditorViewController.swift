@@ -10,6 +10,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   private let onDocumentAction: (DocumentAction) -> Void
   private let textView = EditorTextView(usingTextLayoutManager: true)
   private(set) lazy var styles = MarkdownStyle.Renderer(textView)
+  private var formatting: Task<Void, Never>?
 
   init(
     document: MarkdownDocument, onClose: @escaping () -> Void,
@@ -88,6 +89,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   func requestClose() {
+    cancelFormatting()
     // Commit the navigation bar's pending rename before queuing a close.
     navigationController?.view.endEditing(true)
     onClose()
@@ -99,6 +101,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   private func reload() {
+    cancelFormatting()
     updateTitle()
     textView.font = .preferredFont(forTextStyle: .body)
     textView.textColor = .label
@@ -109,6 +112,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   func textViewDidChange(_ textView: UITextView) {
+    cancelFormatting()
     document.replaceText(textView.textStorage.string)
     styles.render(afterTyping: true)
   }
@@ -184,7 +188,77 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
     find.accessibilityIdentifier = "editor.find"
-    return [history, find]
+    let format = UIAction(
+      title: "포맷", image: UIImage(systemName: "wand.and.stars"),
+      attributes: textView.isEditable && textView.hasText && formatting == nil ? [] : .disabled
+    ) { [weak self] _ in self?.formatDocument() }
+    format.accessibilityIdentifier = "editor.format"
+    return [history, find, format]
+  }
+
+  private func cancelFormatting() {
+    formatting?.cancel()
+    formatting = nil
+  }
+
+  @concurrent
+  private static func formatted(_ source: String) async -> String? {
+    guard !Task.isCancelled else { return nil }
+    return try? MarkdownFormatter.format(source)
+  }
+
+  private func formatDocument() {
+    guard formatting == nil, textView.isEditable else { return }
+    if textView.markedTextRange != nil { textView.unmarkText() }
+    let source = textView.textStorage.string
+    formatting = Task { [weak self] in
+      let result = await Self.formatted(source)
+      guard !Task.isCancelled, let self else { return }
+      formatting = nil
+      guard textView.isEditable, textView.markedTextRange == nil, view.window != nil,
+        navigationController?.view.isUserInteractionEnabled != false,
+        textView.textStorage.string.utf8.elementsEqual(source.utf8),
+        document.text.utf8.elementsEqual(source.utf8)
+      else { return }
+      guard let result else {
+        let alert = UIAlertController(
+          title: "문서를 포맷할 수 없어요",
+          message: "마크다운 구조가 달라질 수 있어 원문을 그대로 뒀어요.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "확인", style: .default))
+        present(alert, animated: true)
+        return
+      }
+      guard !result.utf8.elementsEqual(source.utf8) else { return }
+
+      // A shortened document can put an old UTF-16 offset inside a composed character.
+      let updated = result as NSString
+      func offset(_ position: Int) -> Int {
+        guard position < updated.length, position < source.utf16.count else {
+          return updated.length
+        }
+        return updated.rangeOfComposedCharacterSequence(at: position).location
+      }
+      let selection = textView.selectedRanges.map {
+        NSRange(offset($0.location)..<offset(NSMaxRange($0)))
+      }
+      replaceDocument(with: result, selection: selection)
+    }
+  }
+
+  private func replaceDocument(with text: String, selection: [NSRange]) {
+    cancelFormatting()
+    // Selecting all for insertText also selects the entire restored document on undo.
+    let storage = textView.textStorage
+    let previous = storage.string
+    let previousSelection = textView.selectedRanges
+    textView.undoManager?.registerUndo(withTarget: self) { editor in
+      editor.replaceDocument(with: previous, selection: previousSelection)
+    }
+    textView.undoManager?.setActionName("포맷")
+    storage.replaceCharacters(in: NSRange(0..<storage.length), with: text)
+    textView.selectedRanges = selection
+    document.replaceText(text)
+    styles.render()
   }
 }
 
