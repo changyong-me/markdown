@@ -6,52 +6,23 @@ enum MarkdownFormatter {
     case invalidSourceRange, changedStructure
   }
 
-  struct Result {
-    let text: String
-    fileprivate let positions: [(before: Int, after: Int)]
-
-    func selection(_ range: NSRange) -> NSRange {
-      let updated = text as NSString
-      func offset(_ position: Int) -> Int {
-        guard position != NSNotFound else { return updated.length }
-        var lower = 0
-        var upper = positions.count
-        while lower < upper {
-          let mid = (lower + upper) / 2
-          if positions[mid].before <= position {
-            lower = mid + 1
-          } else {
-            upper = mid
-          }
-        }
-        // Removed padding collapses at the next token. Never split a composed character.
-        let previous = lower > 0 ? positions[lower - 1] : (before: 0, after: 0)
-        let limit = lower < positions.count ? positions[lower].after : updated.length
-        let mapped = min(previous.after + (position - previous.before), limit)
-        guard mapped < updated.length else { return updated.length }
-        return updated.rangeOfComposedCharacterSequence(at: mapped).location
-      }
-      return NSRange(offset(range.location)..<offset(NSMaxRange(range)))
-    }
-  }
-
   nonisolated static func format(_ source: String) throws -> Result {
     let content = source.drop(while: { $0 == "\u{FEFF}" })
     let lines = content.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
     let first = bodyStart(in: lines)
-    guard first < lines.count else { return Result(text: source, positions: []) }
+    guard first < lines.count else { return Result(source[...]) }
 
     let body = source[lines[first].startIndex...]
-    let input = MarkdownSource(String(body))
-    guard !input.document.isEmpty else { return Result(text: source, positions: []) }
+    let input = Document(parsing: String(body), options: .disableSmartOpts)
+    guard !input.isEmpty else { return Result(source[...]) }
     let newline = String(body.first(where: isLineEnding) ?? "\n")
     let hasDefinitions = body.contains("]:")
-    var result = ""
+    let prefix = source[..<body.startIndex]
+    var result = Result(prefix)
     var cursor = body.startIndex
-    var alignment = Alignment(input: input, prefixLength: body.startIndex.utf16Offset(in: source))
 
     // Work in whole lines so indentation and unparsed source between blocks survive.
-    var blocks = input.document.children.makeIterator()
+    var blocks = input.children.makeIterator()
     var next = blocks.next()
     while let block = next {
       next = blocks.next()
@@ -68,137 +39,32 @@ enum MarkdownFormatter {
       let start = lines[lower].startIndex
       let gap = source[cursor..<start]
       if cursor != body.startIndex && gap.allSatisfy(isBlank) {
-        let spacing = newline + newline
-        alignment.align(gap, with: spacing)
-        result += spacing
+        result.append(gap, as: (newline + newline)[...])
       } else {
-        result += gap
+        result.append(gap)
       }
       let original = source[start..<last.endIndex]
       if let replacement = format(
         block, original: original, newline: newline, hasDefinitions: hasDefinitions)
       {
-        alignment.align(block, original: original, with: replacement)
-        result += replacement.parsed.source
+        result.append(original, block: block, as: replacement)
       } else {
-        result += original
+        result.append(original)
       }
       cursor = last.endIndex
     }
-    result += source[cursor...]
-    if result.utf8.elementsEqual(body.utf8) { return Result(text: source, positions: []) }
+    result.append(source[cursor...])
+    if result.text.utf8.elementsEqual(source.utf8) { return Result(source[...]) }
 
     // Even individually valid replacements can merge adjacent lists or change references.
-    guard input.document.hasSameStructure(as: Document(parsing: result, options: .disableSmartOpts))
+    let formatted = Document(
+      parsing: String(result.text.dropFirst(prefix.count)), options: .disableSmartOpts)
+    guard input.hasSameStructure(as: formatted)
     else { throw Failure.changedStructure }
-    return Result(text: String(source[..<body.startIndex]) + result, positions: alignment.positions)
+    return result
   }
 
-  private typealias ParsedBlock = (parsed: MarkdownSource, block: Markup)
-
-  private struct Alignment {
-    let input: MarkdownSource
-    let prefixLength: Int
-    var positions: [(before: Int, after: Int)] = []
-    var entities: [Substring: String] = [:]
-
-    private var shift: Int { positions.last.map { $0.after - $0.before } ?? 0 }
-
-    // Copied source keeps the previous displacement. Only record changes to it.
-    private mutating func record(_ before: Int, _ after: Int) {
-      guard after - before != shift else { return }
-      if let last = positions.last, before < last.before || after < last.after { return }
-      positions.append((before, after))
-    }
-
-    mutating func align(_ gap: Substring, with spacing: String) {
-      let start = gap.startIndex.utf16Offset(in: gap.base)
-      record(gap.endIndex.utf16Offset(in: gap.base), start + shift + spacing.utf16.count)
-    }
-
-    mutating func align(_ block: Markup, original: Substring, with replacement: ParsedBlock) {
-      let source = original.base
-      let output = replacement.parsed
-      let start = original.startIndex.utf16Offset(in: source)
-      let end = original.endIndex.utf16Offset(in: source)
-      let base = start + shift
-      var previous = (before: start, after: 0)
-
-      func anchor(_ before: Int, _ after: Int) {
-        guard previous.before <= before, previous.after <= after, before <= end else { return }
-        let old = NSRange(previous.before..<before)
-        let new = NSRange(previous.after..<after)
-        if old.length > 0, new.length > 0,
-          let a = Range(old, in: source), let b = Range(new, in: output.source),
-          !source[a].utf8.elementsEqual(output.source[b].utf8)
-        {
-          alignSpelling(source[a], output.source[b], base: base)
-        }
-        record(before, base + after)
-        previous = (before, after)
-      }
-
-      // cmark can report continuation text relative to the first line's indentation.
-      // Keep those lines with their paragraph instead of trusting a shifted text range.
-      func visit(_ before: Markup, _ after: Markup) {
-        if before is InlineMarkup,
-          before.range?.upperBound.line != before.parent?.range?.lowerBound.line
-        {
-          return
-        }
-        let old = input.range(of: before)
-        let new = output.range(of: after)
-        if let old, let new { anchor(prefixLength + old.location, new.location) }
-        // A text range can include the spaces that spell a following hard break.
-        if before is Markdown.Text { return }
-        for (a, b) in zip(before.children, after.children) { visit(a, b) }
-        if let old, let new { anchor(prefixLength + NSMaxRange(old), NSMaxRange(new)) }
-      }
-      visit(block, replacement.block)
-      anchor(end, output.source.utf16.count)
-    }
-
-    // swift-markdown combines entities and adjacent prose into a single text node.
-    // Match each whole spelling before looking for unchanged text, even when both start with &.
-    private mutating func alignSpelling(_ before: Substring, _ after: Substring, base: Int) {
-      var old = before.unicodeScalars
-      var new = after.unicodeScalars
-      func recordStart() {
-        let start = old.startIndex.utf16Offset(in: before.base)
-        record(start, base + new.startIndex.utf16Offset(in: after.base))
-      }
-      let candidate = /&[#a-zA-Z0-9]+;/.matchingSemantics(.unicodeScalar)
-      let separators = CharacterSet.alphanumerics.inverted
-      while let a = old.first, let b = new.first {
-        if a == "&", let entity = before[old.startIndex...].prefixMatch(of: candidate)?.0,
-          !new.starts(with: entity.unicodeScalars)
-        {
-          let value =
-            entities[entity]
-            ?? Document(parsing: String(entity), options: .disableSmartOpts).format()
-          entities[entity] = value
-          if new.starts(with: value.unicodeScalars) {
-            old = old[entity.endIndex...]
-            new.removeFirst(value.unicodeScalars.count)
-            recordStart()
-            continue
-          }
-        }
-        if a == "\\" && old.dropFirst().first == b { old.removeFirst() }
-        if old.first == b {
-          recordStart()
-        } else if a.isASCII && separators.contains(a), b != " ", b != "\t" {
-          old.removeFirst()
-          continue
-        } else if b.isASCII && separators.contains(b) {
-          new.removeFirst()
-          continue
-        }
-        old.removeFirst()
-        new.removeFirst()
-      }
-    }
-  }
+  fileprivate typealias ParsedBlock = (source: String, block: Markup)
 
   private static func format(
     _ block: Markup, original: Substring, newline: String, hasDefinitions: Bool
@@ -233,11 +99,11 @@ enum MarkdownFormatter {
 
   private static func matching(_ block: Markup, source: String) -> ParsedBlock? {
     // Check link titles, inline code and literal escapes after printing.
-    let parsed = MarkdownSource(source)
-    guard parsed.document.childCount == 1, let replacement = parsed.document.child(at: 0),
+    let parsed = Document(parsing: source, options: .disableSmartOpts)
+    guard parsed.childCount == 1, let replacement = parsed.child(at: 0),
       block.hasSameStructure(as: replacement)
     else { return nil }
-    return (parsed, replacement)
+    return (source, replacement)
   }
 
   private static func containsList(_ block: Markup) -> Bool {
@@ -287,5 +153,301 @@ enum MarkdownFormatter {
 
   private static func isBlank(_ character: Character) -> Bool {
     character == " " || character == "\t" || isLineEnding(character)
+  }
+}
+
+extension MarkdownFormatter {
+  struct Result {
+    private struct Span {
+      let source: Range<Int>
+      let output: Range<Int>
+
+      func offset(_ position: Int) -> Int {
+        if position >= source.upperBound { return output.upperBound }
+        return output.lowerBound + min(max(position - source.lowerBound, 0), output.count)
+      }
+    }
+
+    private(set) var text = ""
+    private var spans: [Span] = []
+    private var length = 0
+
+    fileprivate init(_ source: Substring) {
+      append(source)
+    }
+
+    fileprivate mutating func append(
+      _ source: Substring, as replacement: Substring? = nil, at position: Int? = nil
+    ) {
+      let value = replacement ?? source
+      let start = position ?? length
+      let end = start + value.utf16.count
+      if start == length {
+        text.append(contentsOf: value)
+        length = end
+      }
+      guard !source.isEmpty else { return }
+      let offset = spans.last?.source.upperBound ?? 0
+      spans.append(Span(source: offset..<(offset + source.utf16.count), output: start..<end))
+    }
+
+    func selection(_ range: NSRange) -> NSRange {
+      let updated = text as NSString
+      func boundary(_ index: Int) -> Int {
+        guard index < length else { return length }
+        return updated.rangeOfComposedCharacterSequence(at: index).location
+      }
+
+      var low = 0
+      var high = spans.count
+      while low < high {
+        let mid = (low + high) / 2
+        if spans[mid].source.upperBound <= range.location {
+          low = mid + 1
+        } else {
+          high = mid
+        }
+      }
+      guard low < spans.count else { return NSRange(location: length, length: 0) }
+      var start = spans[low].offset(range.location)
+      var end = start
+      // Both halves of an explicit link can print as the same autolink.
+      // A selection across them covers the union of the printed portions.
+      for span in spans[low...] {
+        guard span.source.lowerBound < NSMaxRange(range) else { break }
+        start = min(start, span.offset(range.location))
+        end = max(end, span.offset(NSMaxRange(range)))
+      }
+      return NSRange(boundary(start)..<boundary(end))
+    }
+
+    fileprivate mutating func append(
+      _ source: Substring, block: Markup, as replacement: ParsedBlock
+    ) {
+      let formatted = replacement.source[...]
+      var before = Lines(source, block: block)
+      var after = Lines(formatted, block: replacement.block)
+      var old = source
+      var new = formatted
+      let spellings = Spellings(in: source)
+
+      func write(to a: String.Index, _ b: String.Index) {
+        guard a >= old.startIndex, b >= new.startIndex else { return }
+        append(old[..<a], as: new[..<b])
+        old = old[a...]
+        new = new[b...]
+      }
+
+      func writeText(_ text: String, from input: Substring, in output: Substring) {
+        guard output.utf8.starts(with: text.utf8) else { return }
+        let end = output.utf8.index(output.startIndex, offsetBy: text.utf8.count)
+        write(to: input.startIndex, max(output.startIndex, new.startIndex))
+        // A condensed destination shares the output already written for the link label.
+        var position = length - formatted[output.startIndex..<new.startIndex].utf16.count
+        spellings.read(input, as: output[..<end]) { original, printed in
+          append(original, as: printed, at: position)
+          position += printed.utf16.count
+          old = old[original.endIndex...]
+          new = new[max(new.startIndex, printed.endIndex)...]
+        }
+      }
+
+      func visit(_ a: Markup, _ b: Markup, quotes: Int) {
+        if a is LineBreak || a is SoftBreak {
+          write(to: before.line.endIndex, after.line.endIndex)
+          before.advance(quotes: quotes)
+          after.advance(quotes: quotes)
+          write(to: before.line.startIndex, after.line.startIndex)
+          return
+        }
+        if let x = before.start(a), let y = after.start(b) { write(to: x, y) }
+        let start = new.startIndex
+        for (child, printed) in zip(a.children, b.children) {
+          visit(child, printed, quotes: quotes + (a is BlockQuote ? 1 : 0))
+        }
+        guard a is InlineMarkup, let x = before.end(a, quotes: quotes),
+          let y = after.end(b, quotes: quotes), x >= old.startIndex, y >= new.startIndex
+        else { return }
+
+        let original = old[..<x]
+        let printed = new[..<y]
+        if let text = a as? Markdown.Text {
+          writeText(text.string, from: original, in: printed)
+          return
+        }
+        if let code = a as? InlineCode, let body = printed.range(of: code.code, options: .literal) {
+          spellings.code(original, as: printed[body], quotes: quotes) { line, output in
+            write(to: line.startIndex, output.startIndex)
+            write(to: line.endIndex, output.endIndex)
+          }
+        } else if a is Link || a is Image, let delimiter = original.range(of: "](") {
+          var address = original[delimiter.upperBound...].drop { $0 == " " || $0 == "\t" }
+          if let first = address.first, isLineEnding(first) {
+            address = Lines.content(address.dropFirst(), quotes: quotes)
+          }
+          if address.first == "<" { address = address.dropFirst() }
+          if let destination = (a as? Link)?.destination ?? (a as? Image)?.source {
+            if let separator = printed.range(of: "](") {
+              writeText(destination, from: address, in: printed[separator.upperBound...])
+            } else if (a as? Link)?.isAutolink == true, printed == ">" {
+              writeText(
+                destination, from: address, in: formatted[start..<new.startIndex].dropFirst())
+            }
+          }
+          if let title = (a as? Image)?.title,
+            let opener = old[..<x].firstIndex(where: { $0 == "\"" || $0 == "'" || $0 == "(" }),
+            let quote = new[..<y].firstIndex(of: "\"")
+          {
+            writeText(title, from: old[opener..<x].dropFirst(), in: new[quote..<y].dropFirst())
+          }
+        }
+        write(to: x, y)
+      }
+      visit(block, replacement.block, quotes: 0)
+      append(old, as: new)
+    }
+  }
+
+  private struct Spellings {
+    let entities: [Substring: String]
+
+    // Resolve distinct references together using the same entity table as the document parser.
+    init(in source: Substring) {
+      let names = Array(Set(source.matches(of: /&[#a-zA-Z0-9]+;/).map { $0.0 }))
+      guard !names.isEmpty else {
+        entities = [:]
+        return
+      }
+      let document = Document(parsing: names.joined(separator: "\n"), options: .disableSmartOpts)
+      let values = document.children.flatMap {
+        $0.children.compactMap { ($0 as? Markdown.Text)?.string }
+      }
+      entities = Dictionary(uniqueKeysWithValues: zip(names, values))
+    }
+
+    func read(_ source: Substring, as printed: Substring, emit: (Substring, Substring) -> Void) {
+      var old = source
+      var new = printed
+      // Only CommonMark escapes and character references change spelling inside Text.
+      let token = /\\[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]|&[#a-zA-Z0-9]+;/.matchingSemantics(
+        .unicodeScalar)
+      for match in source.matches(of: token) {
+        let literal = old[..<match.range.lowerBound]
+        guard new.utf8.starts(with: literal.utf8) else { break }
+        let start = new.utf8.index(new.startIndex, offsetBy: literal.utf8.count)
+        let escaped = match.0.first == "\\"
+        let decoded = escaped ? String(match.0.dropFirst()) : entities[match.0] ?? String(match.0)
+        guard new[start...].utf8.starts(with: decoded.utf8) else { break }
+        let end = new.utf8.index(start, offsetBy: decoded.utf8.count)
+        emit(literal, new[..<start])
+        if escaped { emit(match.0.prefix(1), new[start..<start]) }
+        emit(escaped ? match.0.dropFirst() : match.0, new[start..<end])
+        old = old[match.range.upperBound...]
+        new = new[end...]
+      }
+      // The range of Text can include the following hard break's spaces.
+      if old.utf8.starts(with: new.utf8) {
+        emit(old[..<old.utf8.index(old.startIndex, offsetBy: new.utf8.count)], new)
+      }
+    }
+
+    func code(
+      _ original: Substring, as printed: Substring, quotes: Int,
+      emit: (Substring, Substring) -> Void
+    ) {
+      let ticks = original.prefix { $0 == "`" }.count
+      var content = original.dropFirst(ticks).dropLast(ticks)
+      // CommonMark folds line endings to spaces and strips a single pair of padding spaces.
+      if let first = content.first, let last = content.last,
+        first == " " || isLineEnding(first), last == " " || isLineEnding(last),
+        !content.allSatisfy({ $0 == " " })
+      {
+        content = content.dropFirst().dropLast()
+      }
+      var rest = printed
+      let rows = content.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
+      for (index, row) in rows.enumerated() {
+        let line = index == 0 ? row : Lines.content(row, quotes: quotes)
+        guard rest.utf8.starts(with: line.utf8) else { break }
+        let end = rest.utf8.index(rest.startIndex, offsetBy: line.utf8.count)
+        emit(line, rest[..<end])
+        rest = rest[end...].dropFirst()
+      }
+    }
+  }
+
+  private struct Lines {
+    let lines: [Substring]
+    let first: Int
+    var line: Substring
+    var row = 0
+    var blockColumn = 1
+    var column: Int? = 1
+
+    init(_ text: Substring, block: Markup) {
+      lines = text.split(omittingEmptySubsequences: false) {
+        $0 == "\n" || $0 == "\r" || $0 == "\r\n"
+      }
+      first = block.range?.lowerBound.line ?? 1
+      line = lines[0]
+    }
+
+    // cmark reports continuation columns relative to the opening line and doesn't
+    // advance the reported row on a backslash break. Rebase at each physical break.
+    mutating func advance(quotes: Int) {
+      guard row + 1 < lines.count else { return }
+      row += 1
+      line = Self.content(lines[row], quotes: quotes)
+      column = nil
+    }
+
+    static func content(_ row: Substring, quotes: Int) -> Substring {
+      var line = row.drop { $0 == " " || $0 == "\t" }
+      for _ in 0..<quotes where line.first == ">" {
+        line = line.dropFirst().drop { $0 == " " || $0 == "\t" }
+      }
+      return line
+    }
+
+    mutating func start(_ node: Markup) -> String.Index? {
+      guard let start = node.range?.lowerBound else { return nil }
+      if !(node is InlineMarkup) {
+        guard lines.indices.contains(start.line - first) else { return nil }
+        row = start.line - first
+        blockColumn = start.column
+        line = lines[row]
+        column = 1
+      }
+      if column == nil { column = start.column }
+      return index(start.column)
+    }
+
+    mutating func end(_ node: Markup, quotes: Int) -> String.Index? {
+      guard let span = node.range else { return nil }
+      // Multiline literals end relative to their final line. The next inline resumes
+      // at the block's column. Link and image attributes instead count each LF as a byte.
+      if node is InlineCode || node is InlineHTML, span.lowerBound.line < span.upperBound.line {
+        for _ in span.lowerBound.line..<span.upperBound.line { advance(quotes: quotes) }
+        column = 1
+        defer { column = blockColumn }
+        return index(span.upperBound.column)
+      }
+      while let start = column, span.upperBound.column > start + line.utf8.count,
+        row + 1 < lines.count
+      {
+        let next = start + line.utf8.count + 1
+        advance(quotes: quotes)
+        column = next
+      }
+      return index(span.upperBound.column)
+    }
+
+    private func index(_ position: Int) -> String.Index? {
+      guard let column, position >= column,
+        let byte = line.utf8.index(
+          line.startIndex, offsetBy: position - column, limitedBy: line.endIndex)
+      else { return nil }
+      return byte.samePosition(in: line.base.unicodeScalars)
+    }
   }
 }

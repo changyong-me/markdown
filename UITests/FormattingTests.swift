@@ -17,6 +17,19 @@ extension EditorTests {
     }
   }
 
+  @Test
+  func typingAfterFormatReplacesTheSelectionIncludingLeadingPunctuation() throws {
+    try withImportedText("앞\n   __!주의__") { app, text, _ in
+      text.tap()
+      for _ in "__" { text.typeKey(.leftArrow, modifierFlags: []) }
+      for _ in "!주의" { text.typeKey(.leftArrow, modifierFlags: [.shift]) }
+      try format(in: app, expecting: "앞\n**!주의**")
+      text.typeText("?")
+      #expect(text.value as? String == "앞\n**?**")
+      app.buttons["editor.close"].tap()
+    }
+  }
+
   @Test(arguments: [false, true])
   func replacingSelectedTextAfterFormatHistory(redo: Bool) throws {
     try withImportedText("#   한글") { app, text, _ in
