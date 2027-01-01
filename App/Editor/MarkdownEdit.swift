@@ -26,12 +26,7 @@ struct MarkdownEdit {
       text = document.source as NSString
       self.selection = selection
       syntax = Syntax(document: document, selection: selection)
-      if let table = syntax.table {
-        grid = TableEdit(
-          text: text, range: table.range, columns: table.columns, selection: selection)
-      } else {
-        grid = nil
-      }
+      grid = syntax.table.flatMap { TableEdit($0, in: document, selection: selection) }
     }
 
     func isActive(_ command: Command) -> Bool {

@@ -16,13 +16,32 @@ struct MarkdownSource {
   }
 
   private func index(_ position: SourceLocation) -> String.Index? {
-    guard lines.indices.contains(position.line - 1), position.column > 0 else { return nil }
-    let line = lines[position.line - 1]
-    guard
-      let byte = line.utf8.index(
-        line.startIndex, offsetBy: position.column - 1, limitedBy: line.endIndex)
+    guard lines.indices.contains(position.line - 1) else { return nil }
+    return index(in: lines[position.line - 1], byteOffset: position.column - 1)
+  }
+
+  private func index(in line: Substring, byteOffset: Int) -> String.Index? {
+    guard byteOffset >= 0,
+      let byte = line.utf8.index(line.startIndex, offsetBy: byteOffset, limitedBy: line.endIndex)
     else { return nil }
     return byte.samePosition(in: source.unicodeScalars)
+  }
+
+  // cmark anchors every row at the header's column, even when the row is indented
+  // differently. Its cell offsets are relative to the actual start of that row.
+  func tableCell(_ cell: Table.Cell, in row: some TableCellContainer, content: Substring)
+    -> Substring?
+  {
+    guard let origin = row.range?.lowerBound, let span = cell.range,
+      origin.line == span.lowerBound.line, origin.line == span.upperBound.line,
+      lines.indices.contains(origin.line - 1),
+      lines[origin.line - 1].startIndex <= content.startIndex,
+      content.endIndex <= lines[origin.line - 1].endIndex,
+      let start = index(in: content, byteOffset: span.lowerBound.column - origin.column),
+      let end = index(in: content, byteOffset: span.upperBound.column - origin.column),
+      start < end
+    else { return nil }
+    return content[start..<end]
   }
 
   func lineStart(of node: Markup) -> Int? {

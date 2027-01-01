@@ -69,7 +69,7 @@ extension MarkdownEdit {
     var fence: Wrapper?
     var previousItem: Item?
     var parentItem: Item?
-    var table: (range: NSRange, columns: Int)?
+    var table: Table?
     var setext: (range: NSRange, level: Heading)?
 
     init(document: MarkdownSource, selection: NSRange) {
@@ -166,7 +166,7 @@ extension MarkdownEdit {
           return
         }
         switch node {
-        case let node as Table: table = (outer, node.head.childCount)
+        case let node as Table: table = node
         case is Link, is Image:
           if selection.location < end, NSMaxRange(selection) > start { inLink = true }
         case is Strong: record(.bold, in: outer)
