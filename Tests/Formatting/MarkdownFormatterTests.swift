@@ -46,6 +46,7 @@ struct MarkdownFormatterTests {
     ("My ![foo bar](/train.jpg  \"|title|\"   )\n", "My ![foo bar](/train.jpg \"|title|\")\n"),
     ("앞 <img\n   src=\"|cat|\"> 뒤", "앞 <img\nsrc=\"|cat|\"> 뒤"),
     ("앞 ![사진](cat.jpg \"첫 줄\n   |둘째| 줄\")", "앞 ![사진](cat.jpg \"첫 줄\n|둘째| 줄\")"),
+    ("![사진](a \"첫&#10;둘\r\n   |셋|\")", "![사진](a \"첫\r\n둘\r\n|셋|\")"),
     ("#   |제목\n\n\n*   __내용|__", "# |제목\n\n- **내용|**"),
     ("#   앞\n\n```\n#   |코드|\n```", "# 앞\n\n```\n#   |코드|\n```"),
   ])

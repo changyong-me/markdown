@@ -47,7 +47,7 @@ enum MarkdownFormatter {
       if let replacement = format(
         block, original: original, newline: newline, hasDefinitions: hasDefinitions)
       {
-        result.append(original, block: block, as: replacement)
+        result.append(original, block: block, as: replacement, newline: newline)
       } else {
         result.append(original)
       }
@@ -222,7 +222,7 @@ extension MarkdownFormatter {
     }
 
     fileprivate mutating func append(
-      _ source: Substring, block: Markup, as replacement: ParsedBlock
+      _ source: Substring, block: Markup, as replacement: ParsedBlock, newline: String
     ) {
       let formatted = replacement.source[...]
       var before = Lines(source, block: block)
@@ -238,13 +238,14 @@ extension MarkdownFormatter {
         new = new[b...]
       }
 
-      func writeText(_ text: String, from input: Substring, in output: Substring) {
+      func writeText(_ text: String, from input: Substring, in output: Substring, quotes: Int = 0) {
         guard output.utf8.starts(with: text.utf8) else { return }
         let end = output.utf8.index(output.startIndex, offsetBy: text.utf8.count)
         write(to: input.startIndex, max(output.startIndex, new.startIndex))
         // A condensed destination shares the output already written for the link label.
         var position = length - formatted[output.startIndex..<new.startIndex].utf16.count
-        spellings.read(input, as: output[..<end]) { original, printed in
+        spellings.read(input, as: output[..<end], newline: newline, quotes: quotes) {
+          original, printed in
           append(original, as: printed, at: position)
           position += printed.utf16.count
           old = old[original.endIndex...]
@@ -312,12 +313,10 @@ extension MarkdownFormatter {
             let opener = old[..<x].firstIndex(where: { $0 == "\"" || $0 == "'" || $0 == "(" }),
             let quote = new[..<y].firstIndex(of: "\"")
           {
-            let input = Lines.rows(old[opener..<x].dropFirst(), quotes: quotes)
-            let output = Lines.rows(new[quote..<y].dropFirst(), quotes: quotes)
-            let lines = title.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
-            for (text, (line, printed)) in zip(lines, zip(input, output)) {
-              writeText(String(text), from: line, in: printed)
-            }
+            let value = title.replacingOccurrences(of: "\n", with: newline)
+            writeText(
+              value, from: old[opener..<x].dropFirst(), in: new[quote..<y].dropFirst(),
+              quotes: quotes)
           }
         }
         write(to: x, y)
@@ -344,25 +343,35 @@ extension MarkdownFormatter {
       entities = Dictionary(uniqueKeysWithValues: zip(names, values))
     }
 
-    func read(_ source: Substring, as printed: Substring, emit: (Substring, Substring) -> Void) {
+    func read(
+      _ source: Substring, as printed: Substring, newline: String, quotes: Int,
+      emit: (Substring, Substring) -> Void
+    ) {
       var old = source
       var new = printed
-      // Only CommonMark escapes and character references change spelling inside Text.
-      let token = /\\[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]|&[#a-zA-Z0-9]+;/.matchingSemantics(
-        .unicodeScalar)
+      let token = /\\[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]|&[#a-zA-Z0-9]+;|\r\n?|\n/
+        .matchingSemantics(.unicodeScalar)
       for match in source.matches(of: token) {
         let literal = old[..<match.range.lowerBound]
         guard new.utf8.starts(with: literal.utf8) else { break }
         let start = new.utf8.index(new.startIndex, offsetBy: literal.utf8.count)
         let escaped = match.0.first == "\\"
+        let lineBreak = match.0.first.map(isLineEnding) == true
         let decoded = escaped ? String(match.0.dropFirst()) : entities[match.0] ?? String(match.0)
-        guard new[start...].utf8.starts(with: decoded.utf8) else { break }
-        let end = new.utf8.index(start, offsetBy: decoded.utf8.count)
+        let value = lineBreak || decoded == "\n" ? newline : decoded
+        guard new[start...].utf8.starts(with: value.utf8) else { break }
+        let end = new.utf8.index(start, offsetBy: value.utf8.count)
         emit(literal, new[..<start])
         if escaped { emit(match.0.prefix(1), new[start..<start]) }
         emit(escaped ? match.0.dropFirst() : match.0, new[start..<end])
         old = old[match.range.upperBound...]
         new = new[end...]
+        // Only physical breaks have continuation prefixes. A reference can also print as a newline.
+        if lineBreak {
+          let content = Lines.content(old, quotes: quotes)
+          emit(old[..<content.startIndex], new.prefix(0))
+          old = content
+        }
       }
       // The range of Text can include the following hard break's spaces.
       if old.utf8.starts(with: new.utf8) {
