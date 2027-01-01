@@ -108,10 +108,10 @@ struct MarkdownSource {
       // ATX ranges can omit trailing spaces.
       return NSRange(start..<lines[bounds.upperBound.line - 1].endIndex, in: source)
     }
-    // An unfinished fence includes the final empty input line. cmark reports one LF
+    // Only a top-level unfinished fence includes the final empty input line. cmark reports one LF
     // for each code line and excludes a closing fence from the body.
-    if let block = node as? CodeBlock, bounds.upperBound.line == lines.count - 1,
-      lines.last?.isEmpty == true,
+    if let block = node as? CodeBlock, block.parent is Markdown.Document,
+      bounds.upperBound.line == lines.count - 1, lines.last?.isEmpty == true,
       source[start...].hasPrefix("```") || source[start...].hasPrefix("~~~"),
       bounds.upperBound.line - bounds.lowerBound.line == block.code.utf8.count(where: { $0 == 10 })
     {

@@ -143,6 +143,25 @@ struct MarkdownStyleTests {
   }
 
   @Test
+  func unfinishedFenceMenuAndTypingAgreeAtEndOfDocument() throws {
+    for (source, inCode) in [
+      ("> ```swift\n> 코드\n", false), ("- ```swift\n  코드\n", false),
+      ("```swift\n코드\n", true), ("> ```swift\n> 코드\n> ", true), ("- ```swift\n  코드\n  ", true),
+    ] {
+      let storage = render(source)
+      let caret = NSRange(location: storage.length, length: 0)
+      view.selectedRanges = [caret]
+      renderer.updateSelection()
+
+      let context = MarkdownEdit.Context(document: renderer.documentForEditing(), selection: caret)
+      #expect(context.isActive(.codeBlock) == inCode)
+      let font = try #require(view.typingAttributes[.font] as? UIFont)
+      #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == inCode)
+      #expect((view.typingAttributes[.backgroundColor] != nil) == inCode)
+    }
+  }
+
+  @Test
   func removingDelimitersRestoresBodyAttributes() {
     let storage = render("~~word~~")
     #expect(storage.value(.strikethroughStyle, at: "word") != nil)
