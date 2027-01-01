@@ -65,6 +65,7 @@ extension MarkdownEdit {
     var previousItem: Line?
     var parentItem: Line?
     var table: (range: NSRange, columns: Int)?
+    var setext: (range: NSRange, level: Heading)?
 
     init(source: String, selection: NSRange, firstLine: Int) {
       let index = MarkdownSource(source)
@@ -120,7 +121,16 @@ extension MarkdownEdit {
           parentItem = item(node.parent?.parent)
         }
 
-        guard selection.location <= end, NSMaxRange(selection) >= start else { return }
+        guard selection.location <= end else { return }
+        // Only Setext headings span multiple lines. Include any quote prefix on the first.
+        if let heading = node as? Markdown.Heading, let bounds = heading.range,
+          bounds.lowerBound.line < bounds.upperBound.line,
+          let level = Heading(rawValue: heading.level), let line = index.lineStart(of: heading),
+          firstLine == line || NSMaxRange(selection) > line
+        {
+          setext = (NSRange(line..<end), level)
+        }
+        guard NSMaxRange(selection) >= start else { return }
         if let code = node as? CodeBlock {
           if pending?.wrapper.outer == outer { return }
           inCodeBlock = true

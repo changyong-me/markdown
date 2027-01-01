@@ -12,6 +12,8 @@ struct MarkdownEditTests {
     ("🧭\r\n\r\n* * *", "🧭\r\n\r\n* * *\r\n"),
     ("1. 물\r\n2. 빵", "1. 물\r\n2. 빵\r\n3. "),
     ("노트\r\n본문", "노트\r\n본문\r\n"),
+    ("노트\r본문", "노트\r본문\r"),
+    ("1. 물\r2. 빵", "1. 물\r2. 빵\r3. "),
     ("- 우유\n- ", "- 우유\n"),
     ("- [ ] ", ""),
     ("2) [X] 빵", "2) [X] 빵\n3) [ ] "),
@@ -142,6 +144,59 @@ struct MarkdownEditTests {
     let result = edit.applied(to: source)
     #expect(result == "앞\r\n> 2) 빵 🥖")
     #expect((result as NSString).substring(with: edit.selection) == "빵 🥖")
+  }
+
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func editsSetextHeadingAsOneBlock(newline: String) throws {
+    let title = "**제목 🧑‍💻**"
+    let source = [title, "---", "본문"].joined(separator: newline)
+    let selection = (source as NSString).range(of: "🧑‍💻")
+    let context = MarkdownEdit.Context(source: source, selection: selection)
+    #expect(context.isActive(.lines(.heading(.h2))))
+    #expect(!context.isActive(.lines(.body)))
+    #expect(!context.canApply(.lines(.checklist)))
+    let body = try #require(context.edit(.lines(.body)))
+    #expect(body.applied(to: source) == title + newline + "본문")
+    #expect(body.selection == selection)
+    let quote = try #require(context.edit(.lines(.quote)))
+    let quoted = quote.applied(to: source)
+    #expect(quoted == ["> " + title, "> ---", "본문"].joined(separator: newline))
+    #expect(quote.selection == (quoted as NSString).range(of: "🧑‍💻"))
+
+    let underline = (quoted as NSString).range(of: "---")
+    let inside = MarkdownEdit.Context(source: quoted, selection: underline)
+    #expect(inside.isActive(.lines(.heading(.h2))))
+    #expect(inside.isActive(.lines(.quote)))
+    let unquote = try #require(inside.edit(.lines(.quote)))
+    #expect(unquote.applied(to: quoted) == source)
+    #expect(unquote.selection == (source as NSString).range(of: "---"))
+    let heading = try #require(inside.edit(.lines(.heading(.h3))))
+    let line = "> ### " + title
+    #expect(heading.applied(to: quoted) == line + newline + "본문")
+    #expect(heading.selection == NSRange(location: line.utf16.count, length: 0))
+  }
+
+  @Test
+  func preservesMultilineSetextTitleAndAvoidsMixedEdits() throws {
+    let source = "> 첫째\n> 둘째\n> ===\n본문"
+    let selection = (source as NSString).range(of: "둘째")
+    let context = MarkdownEdit.Context(source: source, selection: selection)
+    #expect(context.isActive(.lines(.heading(.h1))))
+    let heading = try #require(context.edit(.lines(.heading(.h2))))
+    #expect(heading.applied(to: source) == "> 첫째\n> 둘째\n> ---\n본문")
+    #expect(heading.selection == selection)
+    #expect(!context.canApply(.lines(.heading(.h3))))
+    let mixed = MarkdownEdit.Context(source: source, selection: NSRange(0..<source.utf16.count))
+    #expect(mixed.edit(.lines(.body)) == nil)
+  }
+
+  @Test
+  func leavesStandaloneThematicBreakOutsideHeading() throws {
+    let source = "제목\n\n---\n본문"
+    let context = MarkdownEdit.Context(source: source, selection: NSRange(0..<0))
+    #expect(context.isActive(.lines(.body)))
+    let heading = try #require(context.edit(.lines(.heading(.h1))))
+    #expect(heading.applied(to: source) == "# 제목\n\n---\n본문")
   }
 
   @Test

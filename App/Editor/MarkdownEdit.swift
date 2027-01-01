@@ -28,14 +28,11 @@ struct MarkdownEdit {
     init(source: String, selection: NSRange) {
       text = source as NSString
       self.selection = selection
-      var start = 0
-      var end = 0
-      var contentsEnd = 0
-      text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: selection)
-      lineRange = NSRange(start..<contentsEnd)
+      let bounds = MarkdownEdit.lineBounds(in: text, covering: selection)
+      newline = bounds.newline
+      syntax = Syntax(source: source, selection: selection, firstLine: bounds.content.location)
+      lineRange = syntax.setext.map { NSUnionRange(bounds.content, $0.range) } ?? bounds.content
       lines = Line.parse(text.substring(with: lineRange))
-      syntax = Syntax(source: source, selection: selection, firstLine: start)
-      newline = MarkdownEdit.newline(in: text, start: start, end: end, contentsEnd: contentsEnd)
       if let table = syntax.table {
         grid = TableEdit(
           text: text, range: table.range, columns: table.columns, selection: selection)
@@ -47,7 +44,13 @@ struct MarkdownEdit {
     func isActive(_ command: Command) -> Bool {
       switch command {
       case .lines(let format):
-        return !inTable && !syntax.inCodeBlock && lines.allSatisfy { $0.has(format) }
+        guard !inTable, !syntax.inCodeBlock else { return false }
+        if let title = syntax.setext {
+          guard title.range == lineRange else { return false }
+          if case .heading(let level) = format { return level == title.level }
+          if format == .body { return false }
+        }
+        return lines.allSatisfy { $0.has(format) }
       case .surround(let mark): return !syntax.inCodeBlock && syntax.marks[mark] != nil
       case .codeBlock: return syntax.inCodeBlock
       case .link, .image, .thematicBreak: return false
@@ -73,6 +76,14 @@ struct MarkdownEdit {
       switch command {
       case .addRow, .removeRow, .addColumn, .removeColumn, .align: return false
       case .lines(let format):
+        if let title = syntax.setext {
+          guard title.range == lineRange else { return false }
+          switch format {
+          case .body, .quote, .heading(.h1), .heading(.h2): return true
+          case .heading: return lines.count == 2  // ATX needs a single title line.
+          default: return false
+          }
+        }
         switch format {
         case .indent, .outdent:
           guard let first = lines.first,
@@ -156,40 +167,67 @@ struct MarkdownEdit {
 
     private func apply(_ format: LineFormat) -> MarkdownEdit {
       let remove = isActive(.lines(format))
+      if syntax.setext != nil, !remove, case .heading(let level) = format,
+        level == .h1 || level == .h2, let underline = lines.last?.source
+      {
+        let end = NSMaxRange(lineRange)
+        return MarkdownEdit(
+          range: NSRange((end - underline.utf16.count)..<end),
+          replacement: underline.replacing(/[=-]/, with: level == .h1 ? "=" : "-"),
+          selection: selection)
+      }
+      let dropUnderline = syntax.setext != nil && format != .quote
       var updated = ""
-      var firstDelta = 0
-      for (index, original) in lines.enumerated() {
+      var start = lineRange.location
+      var lower = selection.location
+      var upper = NSMaxRange(selection)
+      for (index, original) in lines.dropLast(dropUnderline ? 1 : 0).enumerated() {
         var line = original
         line.apply(format, remove: remove, number: index + 1, syntax: syntax)
-        updated += line.source
-        if index == 0 { firstDelta = updated.utf16.count - original.source.utf16.count }
+        let replacement = line.source
+        let length = replacement.utf16.count
+        let delta = length - original.source.utf16.count
+        if lower >= start { lower = max(start, lower + delta) }
+        if upper >= start { upper = max(start, upper + delta) }
+        start += length
+        updated += replacement
       }
-      let lower =
-        selection.length > 0 && selection.location == lineRange.location
-        ? lineRange.location : max(lineRange.location, selection.location + firstDelta)
-      let upper = max(lower, NSMaxRange(selection) + updated.utf16.count - lineRange.length)
+      if dropUnderline {
+        updated.removeLast()  // The newline before the underline.
+        let end = lineRange.location + updated.utf16.count
+        lower = min(lower, end)
+        upper = min(upper, end)
+      }
+      if selection.length > 0 && selection.location == lineRange.location {
+        lower = lineRange.location
+      }
       return MarkdownEdit(range: lineRange, replacement: updated, selection: NSRange(lower..<upper))
     }
   }
 
-  private static func newline(in text: NSString, start: Int, end: Int, contentsEnd: Int) -> String {
-    let crlf =
-      end - contentsEnd == 2
-      || (end == contentsEnd && start >= 2 && text.character(at: start - 2) == 13
-        && text.character(at: start - 1) == 10)
-    return crlf ? "\r\n" : "\n"
+  private static func lineBounds(in text: NSString, covering range: NSRange)
+    -> (content: NSRange, newline: String)
+  {
+    var start = 0
+    var end = 0
+    var contentsEnd = 0
+    text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: range)
+    let content = NSRange(start..<contentsEnd)
+    // On the last unterminated line, borrow the preceding line's separator.
+    if end == contentsEnd, start > 0 {
+      text.getLineStart(
+        nil, end: &end, contentsEnd: &contentsEnd, for: NSRange((start - 1)..<start))
+    }
+    let newline = end > contentsEnd ? text.substring(with: NSRange(contentsEnd..<end)) : "\n"
+    return (content, newline)
   }
 
-  /// Let UIKit insert ordinary newlines. Preserve the neighboring line ending on CRLF files.
+  /// Let UIKit insert ordinary newlines and keep the document's other line endings intact.
   static func lineBreak(
     in source: String, selection: NSRange, style: @autoclosure () -> MarkdownStyle
   ) -> Self? {
     let text = source as NSString
-    var start = 0
-    var end = 0
-    var contentsEnd = 0
-    text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: selection)
-    let newline = newline(in: text, start: start, end: end, contentsEnd: contentsEnd)
+    let (line, newline) = lineBounds(in: text, covering: selection)
 
     func insert(_ string: String) -> Self {
       Self(
@@ -197,16 +235,16 @@ struct MarkdownEdit {
         selection: NSRange(location: selection.location + string.utf16.count, length: 0))
     }
 
-    let line = NSRange(location: start, length: contentsEnd - start)
-    guard selection.length == 0, selection.location == contentsEnd,
+    guard selection.length == 0, selection.location == NSMaxRange(line),
       let parsed = Line.parse(text.substring(with: line)).first, !parsed.marker.isEmpty,
-      style().canContinueList(markerAt: start + parsed.prefix.utf16.count, caret: contentsEnd)
+      style().canContinueList(
+        markerAt: line.location + parsed.prefix.utf16.count, caret: NSMaxRange(line))
     else { return newline == "\n" ? nil : insert(newline) }
 
     if parsed.body.isEmpty, parsed.heading.isEmpty {
       return Self(
         range: line, replacement: parsed.quotes,
-        selection: NSRange(location: start + parsed.quotes.utf16.count, length: 0))
+        selection: NSRange(location: line.location + parsed.quotes.utf16.count, length: 0))
     }
     var marker = parsed.marker.trimmingCharacters(in: .whitespaces)
     if let number = Int(marker.dropLast()), let delimiter = marker.last {

@@ -4,13 +4,14 @@ import Testing
 @testable import MarkdownApp
 
 struct MarkdownTableTests {
-  @Test
-  func insertsTableBelowTextAndStartsInTheFirstCell() throws {
-    let source = "설명\r\n"
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func insertsTableBelowTextAndStartsInTheFirstCell(newline: String) throws {
+    let source = "설명" + newline
     let end = NSRange(location: source.utf16.count, length: 0)
     let edit = try #require(MarkdownEdit.Context(source: source, selection: end).edit(.table))
     let result = source + edit.replacement
-    #expect(result == "설명\r\n\r\n| 열 1 | 열 2 |\r\n| --- | --- |\r\n|  |  |\r\n\r\n")
+    let lines = ["설명", "", "| 열 1 | 열 2 |", "| --- | --- |", "|  |  |", "", ""]
+    #expect(result == lines.joined(separator: newline))
     #expect((result as NSString).substring(from: edit.selection.location).hasPrefix(" |  |"))
     let context = MarkdownEdit.Context(source: result, selection: edit.selection)
     #expect(context.inTable)
