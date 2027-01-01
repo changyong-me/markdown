@@ -55,24 +55,40 @@ extension MarkdownEdit {
     }
   }
 
-  /// Syntax that intersects one selection, resolved when a menu opens.
+  /// Syntax that intersects the selection and its containing lines.
   struct Syntax {
     private(set) var marks: [InlineMark: Wrapper] = [:]
     private(set) var splitsInlineCode = false
     private(set) var touchesInlineCode = false
-    private(set) var listMarkers = IndexSet()
+    private(set) var lines: [Line] = []
+    private(set) var lineRange: NSRange
+    private(set) var headingSeparators: [String.Index: Substring] = [:]
+    let newline: String
     var inLink = false
     var inCodeBlock = false
     var fence: Wrapper?
-    var previousItem: Line?
-    var parentItem: Line?
+    var previousItem: Item?
+    var parentItem: Item?
     var table: (range: NSRange, columns: Int)?
     var setext: (range: NSRange, level: Heading)?
 
-    init(source: String, selection: NSRange, selectedLines: NSRange) {
-      let index = MarkdownSource(source)
-      let lines = index.lines
-      let text = source as NSString
+    init(document: MarkdownSource, selection: NSRange) {
+      let rows = document.rows(covering: selection)
+      let first = document.lines[rows.lowerBound]
+      let last = document.lines[rows.upperBound - 1]
+      let selectedLines = NSRange(first.startIndex..<last.endIndex, in: document.source)
+      lineRange = selectedLines
+      if last.endIndex < document.source.endIndex {
+        newline = String(document.source[last.endIndex])
+      } else if rows.upperBound > 1 {
+        // An unterminated final line borrows the preceding line's separator.
+        newline = String(document.source[document.lines[rows.upperBound - 2].endIndex])
+      } else {
+        newline = "\n"
+      }
+
+      let text = document.source as NSString
+      var blocks: [(Markup, NSRange)] = []
 
       // Empty pairs have no inline node until text is typed between the markers.
       var pending: (mark: InlineMark, wrapper: Wrapper)?
@@ -81,13 +97,6 @@ extension MarkdownEdit {
           pending = (mark, pair)
           break
         }
-      }
-
-      func item(_ node: Markup?) -> Line? {
-        guard node is ListItem, let row = node?.range?.lowerBound.line,
-          lines.indices.contains(row - 1)
-        else { return nil }
-        return Line.parse(String(lines[row - 1])).first
       }
 
       func record(_ mark: InlineMark, in outer: NSRange) {
@@ -117,33 +126,40 @@ extension MarkdownEdit {
       }
 
       func visit(_ node: Markup) {
-        guard let outer = index.range(of: node) else { return }
+        guard let outer = document.range(of: node) else { return }
         let start = outer.location
         let end = NSMaxRange(outer)
         // Block ranges can omit leading indentation and trailing whitespace.
         guard selectedLines.location <= end, NSMaxRange(selectedLines) >= start else { return }
-        if node is ListItem {
-          listMarkers.insert(start)
-          if index.lineStart(of: node) == selectedLines.location {
-            if node.indexInParent > 0 {
-              previousItem = item(node.parent?.child(at: node.indexInParent - 1))
-            }
-            parentItem = item(node.parent?.parent)
+        // A sibling rule made of consecutive dashes can become a Setext underline.
+        // Keep the actual line ending and container prefix only for adjacent blocks.
+        if node is Markdown.Heading, node.childCount > 0,
+          let rule = node.parent?.child(at: node.indexInParent + 1) as? ThematicBreak,
+          let row = rule.range?.lowerBound.line, row > 1,
+          let range = document.range(of: rule), let marker = Range(range, in: document.source),
+          document.source[marker].wholeMatch(of: /-+[ \t]*/) != nil
+        {
+          let previous = document.lines[row - 2].endIndex
+          if previous.utf16Offset(in: document.source) == end {
+            headingSeparators[previous] = document.source[previous..<marker.lowerBound]
           }
         }
-
         // Only Setext headings span multiple lines. Include any quote prefix on the first.
         if let heading = node as? Markdown.Heading, let bounds = heading.range,
           bounds.lowerBound.line < bounds.upperBound.line,
-          let level = Heading(rawValue: heading.level), let line = index.lineStart(of: heading),
+          let level = Heading(rawValue: heading.level), let line = document.lineStart(of: heading),
           selectedLines.location == line || NSMaxRange(selection) > line
         {
-          setext = (NSRange(line..<end), level)
+          let range = NSRange(line..<end)
+          setext = (range, level)
+          lineRange = NSUnionRange(lineRange, range)
+        } else if node is ListItem || node is BlockQuote || node is Markdown.Heading {
+          blocks.append((node, outer))
         }
         if let code = node as? CodeBlock {
           inCodeBlock = true
           if selection.location >= start, NSMaxRange(selection) <= end,
-            let body = index.fencedContent(of: code)
+            let body = document.fencedContent(of: code)
           {
             fence = Wrapper(outer: outer, content: body)
           }
@@ -161,7 +177,15 @@ extension MarkdownEdit {
         }
         for child in node.children { visit(child) }
       }
-      for child in Document(parsing: source, options: .disableSmartOpts).children { visit(child) }
+      for child in document.document.children { visit(child) }
+      let editedRows = setext == nil ? rows : document.rows(covering: lineRange)
+      lines = Line.selected(in: document, rows: editedRows, blocks: blocks)
+      if let node = lines.first?.item?.node {
+        if node.indexInParent > 0 {
+          previousItem = Item(node.parent?.child(at: node.indexInParent - 1), in: document)
+        }
+        parentItem = Item(node.parent?.parent, in: document)
+      }
       if let pending, !inCodeBlock, !splitsInlineCode, marks[.inlineCode] == nil,
         marks[pending.mark] == nil
       {

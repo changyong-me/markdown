@@ -115,13 +115,20 @@ struct EditorCompositionTests {
     #expect(first == text.textStorage.attribute(.font, at: 3, effectiveRange: nil) as? UIFont)
   }
 
-  @Test(arguments: [true, false])
-  func typingInsideAndAfterCode(pauses: Bool) async throws {
+  @Test(arguments: [true, false], [true, false])
+  func typingInsideAndAfterCode(pauses: Bool, longDocument: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
     let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
+    if longDocument { text.insertText(String(repeating: "본문\n\n", count: 600)) }
     await editor.styles.rendering?.value
+    func checkTyping(inCode: Bool) throws {
+      let font = try #require(text.typingAttributes[.font] as? UIFont)
+      #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == inCode)
+      #expect((text.typingAttributes[.backgroundColor] != nil) == inCode)
+    }
+
     func isMonospaced() throws -> Bool {
       let font = try #require(
         text.textStorage.attribute(.font, at: text.textStorage.length - 1, effectiveRange: nil)
@@ -131,10 +138,12 @@ struct EditorCompositionTests {
 
     text.insertText("~~~\n")
     if pauses { await editor.styles.rendering?.value }
+    try checkTyping(inCode: true)
     text.insertText("let")
     #expect(try isMonospaced())
     if pauses { await editor.styles.rendering?.value }
     text.insertText("\n")
+    try checkTyping(inCode: true)
     text.insertText("#")
     #expect(try isMonospaced())
     text.insertText(" ")
@@ -142,8 +151,43 @@ struct EditorCompositionTests {
     #expect(try isMonospaced())
     if pauses { await editor.styles.rendering?.value }
     text.insertText("\n~~~\n")
+    try checkTyping(inCode: false)
     text.insertText("Hello")
     #expect(try !isMonospaced())
+    await editor.styles.rendering?.value
+    let code = (text.text as NSString).range(of: "# Code")
+    text.selectedRanges = [NSRange(location: code.location, length: 0)]
+    try checkTyping(inCode: true)
+    text.selectedRanges = [NSRange(location: text.textStorage.length, length: 0)]
+    try checkTyping(inCode: false)
+  }
+
+  @Test(arguments: [true, false])
+  func returnUsesTheLatestFenceEvenWhenTheCaretMovedPastThePreview(open: Bool) async throws {
+    let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
+    let document = MarkdownDocument(fileURL: file)
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
+    let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
+    let content = "\n\n" + String(repeating: "본문\n\n", count: 600) + "- 우유"
+    text.insertText((open ? "abc" : "```") + content)
+    await editor.styles.rendering?.value
+
+    let firstLine = open ? "```" : "abc"
+    text.selectedRanges = [NSRange(0..<3)]
+    text.insertText(firstLine)
+    let caret = NSRange(location: text.textStorage.length, length: 0)
+    text.selectedRanges = [caret]
+    let useDefault = editor.textView(
+      text, shouldChangeTextInRanges: [NSValue(range: caret)], replacementText: "\n")
+    #expect(useDefault == open)
+    if useDefault { text.insertText("\n") }
+    let expected = firstLine + content + (open ? "\n" : "\n- ")
+    #expect(text.text == expected)
+    #expect(document.text == expected)
+    #expect(text.selectedRanges == [NSRange(location: expected.utf16.count, length: 0)])
+    await editor.styles.rendering?.value
+    let font = try #require(text.typingAttributes[.font] as? UIFont)
+    #expect(font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == open)
   }
 
   @Test
@@ -166,6 +210,10 @@ struct EditorCompositionTests {
     }
 
     try #require(text.text == "**한글**")
+    let context = MarkdownEdit.Context(
+      document: editor.styles.documentForEditing(), selection: NSRange(2..<4))
+    #expect(context.isActive(.surround(.bold)))
+    #expect(text.markedTextRange != nil)
     #expect(try !isBold())
     text.unmarkText()
     editor.textViewDidChangeSelection(text)
