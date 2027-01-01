@@ -5,7 +5,7 @@ extension MarkdownEdit {
   enum InlineMark: String, CaseIterable {
     case bold = "**"
     case italic = "*"
-    case strikethrough = "~~"
+    case strikethrough = "~"
     case inlineCode = "`"
 
     fileprivate func emptyPair(in text: NSString, at selection: NSRange) -> Wrapper? {
@@ -24,7 +24,7 @@ extension MarkdownEdit {
       switch self {
       case .bold, .italic:
         delimiter = raw.first == "_" ? String(repeating: "_", count: rawValue.count) : rawValue
-      case .strikethrough: delimiter = raw.hasPrefix(rawValue) ? rawValue : "~"
+      case .strikethrough: delimiter = raw.hasPrefix("~~") ? "~~" : rawValue
       case .inlineCode: delimiter = String(raw.prefix { $0 == "`" })
       }
       var width = delimiter.utf16.count
@@ -59,6 +59,8 @@ extension MarkdownEdit {
   struct Syntax {
     private(set) var marks: [InlineMark: Wrapper] = [:]
     private(set) var splitsInlineCode = false
+    private(set) var touchesInlineCode = false
+    private(set) var listMarkers = IndexSet()
     var inLink = false
     var inCodeBlock = false
     var fence: Wrapper?
@@ -67,7 +69,7 @@ extension MarkdownEdit {
     var table: (range: NSRange, columns: Int)?
     var setext: (range: NSRange, level: Heading)?
 
-    init(source: String, selection: NSRange, firstLine: Int) {
+    init(source: String, selection: NSRange, selectedLines: NSRange) {
       let index = MarkdownSource(source)
       let lines = index.lines
       let text = source as NSString
@@ -106,6 +108,10 @@ extension MarkdownEdit {
           let interior = (outer.location + 1)..<NSMaxRange(outer)
           if interior.contains(selection.location) || interior.contains(NSMaxRange(selection)) {
             splitsInlineCode = true
+          } else if selection.location == NSMaxRange(outer)
+            || NSMaxRange(selection) == outer.location
+          {
+            touchesInlineCode = true
           }
         }
       }
@@ -114,25 +120,27 @@ extension MarkdownEdit {
         guard let outer = index.range(of: node) else { return }
         let start = outer.location
         let end = NSMaxRange(outer)
-        if node is ListItem, index.lineStart(of: node) == firstLine {
-          if node.indexInParent > 0 {
-            previousItem = item(node.parent?.child(at: node.indexInParent - 1))
+        // Block ranges can omit leading indentation and trailing whitespace.
+        guard selectedLines.location <= end, NSMaxRange(selectedLines) >= start else { return }
+        if node is ListItem {
+          listMarkers.insert(start)
+          if index.lineStart(of: node) == selectedLines.location {
+            if node.indexInParent > 0 {
+              previousItem = item(node.parent?.child(at: node.indexInParent - 1))
+            }
+            parentItem = item(node.parent?.parent)
           }
-          parentItem = item(node.parent?.parent)
         }
 
-        guard selection.location <= end else { return }
         // Only Setext headings span multiple lines. Include any quote prefix on the first.
         if let heading = node as? Markdown.Heading, let bounds = heading.range,
           bounds.lowerBound.line < bounds.upperBound.line,
           let level = Heading(rawValue: heading.level), let line = index.lineStart(of: heading),
-          firstLine == line || NSMaxRange(selection) > line
+          selectedLines.location == line || NSMaxRange(selection) > line
         {
           setext = (NSRange(line..<end), level)
         }
-        guard NSMaxRange(selection) >= start else { return }
         if let code = node as? CodeBlock {
-          if pending?.wrapper.outer == outer { return }
           inCodeBlock = true
           if selection.location >= start, NSMaxRange(selection) <= end,
             let body = index.fencedContent(of: code)

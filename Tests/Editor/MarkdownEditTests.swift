@@ -124,6 +124,7 @@ struct MarkdownEditTests {
     (MarkdownEdit.LineFormat.heading(.h6), "> ## 제목", "> ###### 제목"),
     (MarkdownEdit.LineFormat.outdent, ">   - [x] 물", "> - [x] 물"),
     (MarkdownEdit.LineFormat.bullet, "- 사과\n* 우유", "사과\n우유"),
+    (MarkdownEdit.LineFormat.bullet, "일정\n2027. 1. 1.\n1. 사과", "- 일정\n- 2027. 1. 1.\n- 사과"),
   ])
   func togglesOneFormatAcrossTheSelection(
     format: MarkdownEdit.LineFormat, source: String, expected: String
@@ -133,6 +134,19 @@ struct MarkdownEditTests {
         .lines(format)))
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(0..<expected.utf16.count))
+  }
+
+  @Test
+  func keepsListLikeTextOutsideListItems() throws {
+    let source = "일정\n2027. 1. 1."
+    let date = MarkdownEdit.Context(source: source, selection: NSRange(3..<3))
+    #expect(!date.isActive(.lines(.numbered)))
+    let numbered = try #require(date.edit(.lines(.numbered)))
+    #expect(numbered.applied(to: source) == "일정\n1. 2027. 1. 1.")
+
+    let rule = MarkdownEdit.Context(source: "* * *", selection: NSRange(0..<0))
+    #expect(!rule.isActive(.lines(.bullet)))
+    #expect(rule.edit(.lines(.bullet))?.replacement == "- * * *")
   }
 
   @Test
@@ -214,7 +228,7 @@ struct MarkdownEditTests {
     (MarkdownEdit.Command.lines(.checklist), "- [ ] "),
     (MarkdownEdit.Command.lines(.heading(.h4)), "#### "),
     (MarkdownEdit.Command.surround(.bold), "****"),
-    (MarkdownEdit.Command.surround(.strikethrough), "~~~~"),
+    (MarkdownEdit.Command.surround(.strikethrough), "~~"),
     (MarkdownEdit.Command.surround(.italic), "**"),
     (MarkdownEdit.Command.surround(.inlineCode), "``"),
     (MarkdownEdit.Command.codeBlock, "```\n\n```"),
@@ -228,6 +242,22 @@ struct MarkdownEditTests {
     #expect(after.canApply(command))
     let undo = try #require(after.edit(command))
     #expect(undo.applied(to: expected) == (command == .lines(.checklist) ? "- " : ""))
+  }
+
+  @Test
+  func emptyStrikethroughBeforeTextDoesNotOpenACodeFence() throws {
+    let source = "제목\n본문"
+    let command = MarkdownEdit.Command.surround(.strikethrough)
+    let context = MarkdownEdit.Context(source: source, selection: NSRange(0..<0))
+    let edit = try #require(context.edit(command))
+    let result = edit.applied(to: source)
+    #expect(result == "~~제목\n본문")
+    #expect(edit.selection == NSRange(1..<1))
+    let after = MarkdownEdit.Context(source: result, selection: edit.selection)
+    #expect(after.isActive(command))
+    #expect(after.edit(command)?.applied(to: result) == source)
+    let end = NSRange(location: result.utf16.count, length: 0)
+    #expect(!MarkdownEdit.Context(source: result, selection: end).isActive(.codeBlock))
   }
 
   @Test
@@ -279,6 +309,19 @@ struct MarkdownEditTests {
   }
 
   @Test
+  func protectsTheLeadingIndentOfACodeBlock() {
+    let caret = NSRange(1..<1)
+    let code = MarkdownEdit.Context(source: "    # 제목", selection: caret)
+    #expect(code.isActive(.codeBlock))
+    #expect(!code.canApply(.codeBlock))
+    #expect(!code.isActive(.lines(.heading(.h1))))
+    #expect(!code.canApply(.lines(.body)))
+    #expect(code.edit(.lines(.body)) == nil)
+    let title = MarkdownEdit.Context(source: "   # 제목", selection: caret)
+    #expect(title.edit(.lines(.body))?.replacement == "   제목")
+  }
+
+  @Test
   func keepsBackticksIntactWhenTheCaretSplitsADelimiter() {
     let source = "``함수`값``"
     let context = MarkdownEdit.Context(source: source, selection: NSRange(1..<1))
@@ -309,6 +352,15 @@ struct MarkdownEditTests {
     let context = MarkdownEdit.Context(source: source, selection: selection)
     let edit = try #require(context.edit(.surround(.bold)))
     #expect(edit.applied(to: source) == expected)
+  }
+
+  @Test(arguments: ["앞", "뒤"])
+  func cannotMergeBackticksWithAnAdjacentSpan(selected: String) {
+    let source = "앞`코드`뒤"
+    let selection = (source as NSString).range(of: selected)
+    let context = MarkdownEdit.Context(source: source, selection: selection)
+    #expect(!context.canApply(.surround(.inlineCode)))
+    #expect(context.edit(.surround(.inlineCode)) == nil)
   }
 
   @Test(arguments: ["\n", "\r\n", "\r"])

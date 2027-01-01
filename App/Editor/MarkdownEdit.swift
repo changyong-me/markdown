@@ -30,9 +30,11 @@ struct MarkdownEdit {
       self.selection = selection
       let bounds = MarkdownEdit.lineBounds(in: text, covering: selection)
       newline = bounds.newline
-      syntax = Syntax(source: source, selection: selection, firstLine: bounds.content.location)
+      syntax = Syntax(source: source, selection: selection, selectedLines: bounds.content)
       lineRange = syntax.setext.map { NSUnionRange(bounds.content, $0.range) } ?? bounds.content
-      lines = Line.parse(text.substring(with: lineRange))
+      lines = Line.parse(text.substring(with: lineRange)) { [lineRange, syntax] offset in
+        syntax.listMarkers.contains(lineRange.location + offset)
+      }
       if let table = syntax.table {
         grid = TableEdit(
           text: text, range: table.range, columns: table.columns, selection: selection)
@@ -69,7 +71,7 @@ struct MarkdownEdit {
       if inTable {
         guard let grid else { return false }
         switch command {
-        case .link, .image, .surround: if grid.row == 1 { return false }
+        case .link, .image, .surround: guard grid.inCell else { return false }
         default: return grid.canApply(command)
         }
       }
@@ -97,6 +99,7 @@ struct MarkdownEdit {
         default: return true
         }
       case .link: return !syntax.inLink
+      case .surround(.inlineCode): return !syntax.touchesInlineCode
       default: return true
       }
     }

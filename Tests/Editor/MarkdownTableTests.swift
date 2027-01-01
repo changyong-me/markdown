@@ -37,6 +37,24 @@ struct MarkdownTableTests {
   }
 
   @Test
+  func onlyInsertsInlineContentInsideTableCells() {
+    let header = "| A | B |"
+    let source = header + "\n| --- | --- |"
+    for edge in [0, header.utf16.count] {
+      let outside = MarkdownEdit.Context(source: source, selection: NSRange(edge..<edge))
+      let position = edge == 0 ? edge + 1 : edge - 1
+      let inside = MarkdownEdit.Context(source: source, selection: NSRange(position..<position))
+      for command in [MarkdownEdit.Command.link, .image, .surround(.bold)] {
+        #expect(!outside.canApply(command))
+        #expect(outside.edit(command) == nil)
+        #expect(inside.edit(command) != nil)
+      }
+      #expect(outside.edit(.addRow) != nil)
+      #expect(outside.edit(.addColumn) != nil)
+    }
+  }
+
+  @Test
   func alignmentOnlyChangesTheCurrentColumnDelimiter() throws {
     let source = "상품 | 지역\n--- | :---\n사과 | 대구"
     let context = MarkdownEdit.Context(

@@ -24,12 +24,17 @@ extension MarkdownEdit {
     var prefix: String { quotes + indent }
     var source: String { prefix + marker + task + heading + body }
 
-    static func parse(_ content: String) -> [Self] {
+    static func parse(_ content: String, isListMarker: (Int) -> Bool = { _ in true }) -> [Self] {
       // Keep the spelling and spacing of every prefix the command doesn't touch.
       let lines =
         /(?m)^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:((?:[-+*]|[0-9]{1,9}[.)])[ \t]+)(\[[ xX]\](?:[ \t]+|$))?)?(#{1,6}(?:[ \t]+|$))?(.*\R?)/
       return content.matches(of: lines).map { match in
         let (_, quotes, indent, marker, task, heading, body) = match.output
+        if let marker, !isListMarker(marker.startIndex.utf16Offset(in: content)) {
+          return Self(
+            quotes: String(quotes), indent: String(indent), marker: "", task: "", heading: "",
+            body: content[marker.startIndex..<body.endIndex])
+        }
         let title = task == nil ? heading : nil
         let text = task.map { content[$0.endIndex..<body.endIndex] } ?? body
         return Self(

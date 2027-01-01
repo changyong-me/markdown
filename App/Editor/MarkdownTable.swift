@@ -45,8 +45,9 @@ extension MarkdownEdit {
 
     private let range: NSRange
     private let rows: [Row]
-    let row: Int
+    private let row: Int
     private let column: Int
+    let inCell: Bool
 
     init?(text: NSString, range: NSRange, columns: Int, selection: NSRange) {
       guard columns > 0, selection.location >= range.location,
@@ -72,12 +73,11 @@ extension MarkdownEdit {
         if position < next { break }
         column += 1
       }
-      if selection.length > 0 {
-        let start = line.start(of: column)
-        guard
-          position >= start && position + selection.length <= start + line.cells[column].utf16.count
-        else { return nil }
-      }
+      let start = line.start(of: column)
+      let withinCell =
+        position >= start && position + selection.length <= start + line.cells[column].utf16.count
+      guard selection.length == 0 || withinCell else { return nil }
+      inCell = row != 1 && withinCell
       self.range = range
       self.rows = rows
       self.row = row
