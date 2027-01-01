@@ -6,6 +6,8 @@ struct MarkdownEdit {
     case surround(InlineMark)
     case lines(LineFormat)
     case link, image, thematicBreak, codeBlock
+    case table, addRow, removeRow, addColumn, removeColumn
+    case align(Alignment)
   }
 
   let range: NSRange
@@ -19,6 +21,9 @@ struct MarkdownEdit {
     let lines: [Line]
     let syntax: Syntax
     let newline: String
+    private let grid: TableEdit?
+
+    var inTable: Bool { syntax.table != nil }
 
     init(source: String, selection: NSRange) {
       text = source as NSString
@@ -31,14 +36,24 @@ struct MarkdownEdit {
       lines = Line.parse(text.substring(with: lineRange))
       syntax = Syntax(source: source, selection: selection, firstLine: start)
       newline = MarkdownEdit.newline(in: text, start: start, end: end, contentsEnd: contentsEnd)
+      if let table = syntax.table {
+        grid = TableEdit(
+          text: text, range: table.range, columns: table.columns, selection: selection)
+      } else {
+        grid = nil
+      }
     }
 
     func isActive(_ command: Command) -> Bool {
       switch command {
-      case .lines(let format): return !syntax.inCodeBlock && lines.allSatisfy { $0.has(format) }
+      case .lines(let format):
+        return !inTable && !syntax.inCodeBlock && lines.allSatisfy { $0.has(format) }
       case .surround(let mark): return !syntax.inCodeBlock && syntax.marks[mark] != nil
       case .codeBlock: return syntax.inCodeBlock
       case .link, .image, .thematicBreak: return false
+      case .table: return inTable
+      case .align(let alignment): return grid?.alignment == alignment
+      case .addRow, .removeRow, .addColumn, .removeColumn: return false
       }
     }
 
@@ -48,7 +63,15 @@ struct MarkdownEdit {
       if let code = syntax.marks[.inlineCode], selection != code.outer {
         return command == .surround(.inlineCode)
       }
+      if inTable {
+        guard let grid else { return false }
+        switch command {
+        case .link, .image, .surround: if grid.row == 1 { return false }
+        default: return grid.canApply(command)
+        }
+      }
       switch command {
+      case .addRow, .removeRow, .addColumn, .removeColumn, .align: return false
       case .lines(let format):
         switch format {
         case .indent, .outdent:
@@ -97,6 +120,11 @@ struct MarkdownEdit {
         return wrap(lineRange, left: ticks + newline, right: newline + ticks)
       case .thematicBreak:
         return insertBlock("---")
+      case .table:
+        let header = "| 열 1 | 열 2 |" + newline + "| --- | --- |" + newline
+        return insertBlock(header + "|  |  |", caret: header.utf16.count + 2)
+      case .addRow, .removeRow, .addColumn, .removeColumn, .align:
+        return grid?.edit(command, newline: newline)
       }
     }
 
