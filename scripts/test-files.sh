@@ -14,4 +14,6 @@ fi
 TEST_RUNNER_FILES_ROOT="$group/File Provider Storage" \
   xcodebuild test -project Markdown.xcodeproj -scheme Markdown \
     -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-    '-only-testing:MarkdownUITests/EditorTests/editsOriginalFromFiles()' "$@"
+    '-only-testing:MarkdownUITests/EditorTests/editsOriginalFromFiles()' \
+    '-only-testing:MarkdownUITests/EditorTests/retryAfterBackgroundSaveFailureOpensTheRequestedDocument()' \
+    "$@"

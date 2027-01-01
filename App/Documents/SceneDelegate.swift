@@ -6,8 +6,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
 {
   var window: UIWindow?
   private lazy var browser = DocumentBrowser { [weak self] in self?.createDocument() }
-  private var session: (file: MarkdownDocument, editor: EditorNavigationController)?
-  private var document: MarkdownDocument? { session?.file }
+  private typealias Session = (file: MarkdownDocument, editor: EditorNavigationController)
+  private var session: Session?
+  private weak var recoveryAlert: UIAlertController?
   private var transition: Task<Void, Never>?
   private var saving = false
 
@@ -34,24 +35,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     if context.options.openInPlace {
       perform(.open(context.url))
     } else {
-      importAndOpen(context.url)
-    }
-  }
-
-  private func importAndOpen(_ source: URL, cleanup: (@MainActor () -> Void)? = nil) {
-    browser.revealDocument(at: source, importIfNeeded: true) { [weak self] url, error in
-      cleanup?()
-      if let url {
-        self?.perform(.open(url))
-      } else if let error {
-        self?.alert("문서를 열 수 없어요", message: error.localizedDescription)
-      }
+      perform(.importAndOpen(context.url))
     }
   }
 
   func sceneDidEnterBackground(_ scene: UIScene) {
-    guard let document, document.hasUnsavedChanges else { return }
-    perform(.save, for: document)
+    guard let file = session?.file, file.hasUnsavedChanges else { return }
+    perform(.edit(file, .save))
   }
 
   func documentBrowser(
@@ -66,32 +56,48 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       try Data().write(to: draft)
-      importAndOpen(draft) {
-        try? FileManager.default.removeItem(at: directory)
-      }
+      perform(
+        .importAndOpen(draft) {
+          try? FileManager.default.removeItem(at: directory)
+        })
     } catch {
       alert("새 문서를 만들 수 없어요", message: error.localizedDescription)
     }
   }
 
-  private enum Request: Equatable {
-    case open(URL?)
-    case discardAndOpen(URL?)
+  private enum Request {
+    case open(URL)
+    case importAndOpen(URL, cleanup: (@MainActor () -> Void)? = nil)
+    case edit(MarkdownDocument, Edit)
+  }
+
+  private enum Edit: Equatable {
+    case close(thenOpen: URL?, discardChanges: Bool = false)
     case save
     case document(EditorViewController.DocumentAction)
+    case shareRecoveryCopy
   }
 
   // Serialize browser taps, incoming Files requests and retries for the same editor.
-  private func perform(_ request: Request, for expected: MarkdownDocument? = nil) {
+  private func perform(_ request: Request) {
     transition = Task { [self, previous = transition] in
       await previous?.value
-      if let expected, expected !== document { return }
-      if case .open(let url) = request, url == document?.fileURL { return }
-      if await !finish(request) { return }
       let url: URL?
       switch request {
-      case .open(let target), .discardAndOpen(let target): url = target
-      case .save, .document: return
+      case .open(let target):
+        url = await prepareToOpen(target)
+      case .importAndOpen(let source, let cleanup):
+        defer { cleanup?() }
+        do {
+          let target = try await browser.revealDocument(at: source, importIfNeeded: true)
+          url = await prepareToOpen(target)
+        } catch {
+          alert("문서를 열 수 없어요", message: error.localizedDescription)
+          return
+        }
+      case .edit(let file, let edit):
+        guard let session, session.file === file else { return }
+        url = await finish(edit, in: session)
       }
       guard let url else { return }
       let file = MarkdownDocument(fileURL: url)
@@ -104,8 +110,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       }
       let editor = EditorViewController(
         document: file,
-        onClose: { [weak self] in self?.perform(.open(nil), for: file) },
-        onDocumentAction: { [weak self] in self?.perform(.document($0), for: file) })
+        onClose: { [weak self] in self?.perform(.edit(file, .close(thenOpen: nil))) },
+        onDocumentAction: { [weak self] in self?.perform(.edit(file, .document($0))) })
       let navigation = EditorNavigationController(editor: editor)
       session = (file, navigation)
       await withCheckedContinuation { continuation in
@@ -114,12 +120,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       NotificationCenter.default.addObserver(
         self, selector: #selector(documentStateChanged(_:)),
         name: UIDocument.stateChangedNotification, object: file)
-      reportDocumentIssues()
+      reportDocumentIssues(for: ObjectIdentifier(file))
     }
   }
 
-  private func finish(_ request: Request) async -> Bool {
-    guard let (document, editor) = session else { return true }
+  private func prepareToOpen(_ url: URL) async -> URL? {
+    guard let session else { return url }
+    guard url != session.file.fileURL else { return nil }
+    return await finish(.close(thenOpen: url), in: session)
+  }
+
+  private func finish(_ request: Edit, in session: Session) async -> URL? {
+    let (document, editor) = session
     saving = true
     defer { saving = false }
     if request != .save {
@@ -130,37 +142,42 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       if request != .save { editor.view.isUserInteractionEnabled = true }
     }
     switch request {
+    case .shareRecoveryCopy:
+      share(session, copy: true)
+      return nil
     case .save, .document:
       guard await document.saveChanges() else {
         _ = await editor.completeSwipe(documentClosed: false)
-        recover(request, for: document)
-        return false
+        recover(request, in: session)
+        return nil
       }
       if case .document(let action) = request {
-        await handle(action, for: document, in: editor)
+        await handle(action, in: session)
       }
-      return true
-    case .open(let url), .discardAndOpen(let url):
+      return nil
+    case .close(let url, let discardChanges):
       let closed =
-        request == .discardAndOpen(url)
+        discardChanges
         ? await document.discardChangesAndClose() : await document.finishEditing()
       let dismissed = await editor.completeSwipe(documentClosed: closed)
       guard closed else {
-        recover(.open(url), for: document)
-        return false
+        // A background save can already be offering a retry without the new destination.
+        if let recoveryAlert, editor.presentedViewController === recoveryAlert {
+          await dismiss(recoveryAlert)
+        }
+        recover(.close(thenOpen: url), in: session)
+        return nil
       }
       NotificationCenter.default.removeObserver(
         self, name: UIDocument.stateChangedNotification, object: document)
-      session = nil
+      self.session = nil
       if !dismissed { await dismiss(editor) }
-      return true
+      return url
     }
   }
 
-  private func handle(
-    _ action: EditorViewController.DocumentAction, for document: MarkdownDocument,
-    in editor: UINavigationController
-  ) async {
+  private func handle(_ action: EditorViewController.DocumentAction, in session: Session) async {
+    let (document, editor) = session
     switch action {
     case .rename(let title):
       do {
@@ -174,7 +191,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       picker.directoryURL = document.fileURL.deletingLastPathComponent()
       editor.present(picker, animated: true)
     case .share:
-      share(document, copy: false)
+      share(session, copy: false)
     }
   }
 
@@ -190,22 +207,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
   }
 
   @objc private nonisolated func documentStateChanged(_ notification: Notification) {
-    Task { @MainActor [weak self] in self?.reportDocumentIssues() }
+    guard let file = notification.object as? MarkdownDocument else { return }
+    let documentID = ObjectIdentifier(file)
+    Task { @MainActor [weak self] in self?.reportDocumentIssues(for: documentID) }
   }
 
-  private func reportDocumentIssues() {
-    guard !saving, let document else { return }
+  private func reportDocumentIssues(for documentID: ObjectIdentifier) {
+    guard !saving, let session, ObjectIdentifier(session.file) == documentID else { return }
+    let document = session.file
     let state = document.documentState
     if state.contains(.inConflict), !document.hasUnsavedChanges {
       alert("다른 버전이 있어요", message: "파일 앱에서 버전 충돌을 해결한 다음 다시 저장해 주세요.")
     } else if state.contains(.savingError) || state.contains(.inConflict) {
-      recover(.save, for: document)
+      recover(.save, in: session)
     }
   }
 
-  private func recover(_ request: Request, for document: MarkdownDocument) {
-    guard let editor = session?.editor, editor.presentedViewController == nil
-    else { return }
+  private func recover(_ request: Edit, in session: Session) {
+    let (document, editor) = session
+    guard editor.presentedViewController == nil else { return }
     let reason =
       document.documentState.contains(.inConflict)
       ? "파일 앱에서 버전 충돌을 해결해 주세요." : "저장 공간과 파일 접근 권한을 확인해 주세요."
@@ -215,26 +235,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate,
       preferredStyle: .alert)
     alert.addAction(
       UIAlertAction(title: "다시 시도", style: .default) { [weak self] _ in
-        self?.perform(request, for: document)
+        self?.perform(.edit(document, request))
       })
     alert.addAction(
       UIAlertAction(title: "사본 저장 또는 공유", style: .default) { [weak self] _ in
-        self?.share(document, copy: true)
+        self?.perform(.edit(document, .shareRecoveryCopy))
       })
-    if case .open(let url) = request {
+    if case .close(let url, _) = request {
       alert.addAction(
         UIAlertAction(title: "변경 사항 버리고 닫기", style: .destructive) { [weak self] _ in
-          self?.perform(.discardAndOpen(url), for: document)
+          self?.perform(.edit(document, .close(thenOpen: url, discardChanges: true)))
         })
     }
     alert.addAction(UIAlertAction(title: "계속 편집", style: .cancel))
+    recoveryAlert = alert
     editor.present(alert, animated: true)
   }
 
-  private func share(_ file: MarkdownDocument, copy: Bool) {
-    guard file === document, let editor = session?.editor,
-      editor.presentedViewController == nil
-    else { return }
+  private func share(_ session: Session, copy: Bool) {
+    let (file, editor) = session
+    guard editor.presentedViewController == nil else { return }
     do {
       let url = copy ? try file.writeRecoveryCopy() : file.fileURL
       let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
