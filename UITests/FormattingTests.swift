@@ -4,6 +4,54 @@ import XCUIAutomation
 
 extension EditorTests {
   @Test
+  func typingAfterFormatStaysBetweenTheSameCharacters() throws {
+    try withImportedText("#   제목") { app, text, _ in
+      text.tap()
+      text.typeKey(.leftArrow, modifierFlags: [])
+      text.typeText("!")
+      try #require(text.value as? String == "#   제!목")
+      try format(in: app, expecting: "# 제!목")
+      text.typeText("?")
+      #expect(text.value as? String == "# 제!?목")
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  @Test
+  func typingAfterFormatReplacesTheSelectionIncludingLeadingPunctuation() throws {
+    try withImportedText("앞\n   __!주의__") { app, text, _ in
+      text.tap()
+      for _ in "__" { text.typeKey(.leftArrow, modifierFlags: []) }
+      for _ in "!주의" { text.typeKey(.leftArrow, modifierFlags: [.shift]) }
+      try format(in: app, expecting: "앞\n**!주의**")
+      text.typeText("?")
+      #expect(text.value as? String == "앞\n**?**")
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func replacingSelectedTextAfterFormatHistory(redo: Bool) throws {
+    try withImportedText("#   한글") { app, text, _ in
+      text.tap()
+      text.typeKey(.leftArrow, modifierFlags: [])
+      text.typeKey(.leftArrow, modifierFlags: [.shift])
+      try format(in: app, expecting: "# 한글")
+      app.buttons["editor.menu"].tap()
+      app.buttons["editor.undo"].tap()
+      try #require(text.value as? String == "#   한글")
+      if redo {
+        app.buttons["editor.menu"].tap()
+        app.buttons["editor.redo"].tap()
+        try #require(text.value as? String == "# 한글")
+      }
+      text.typeText("!")
+      #expect(text.value as? String == (redo ? "# !글" : "#   !글"))
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  @Test
   func editsAQuotedHeadingInAListThroughTheKeyboardToolbar() throws {
     try withImportedText("- > ## 제목") { app, text, _ in
       text.tap()

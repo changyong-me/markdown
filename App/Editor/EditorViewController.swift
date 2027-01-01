@@ -197,7 +197,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   @concurrent
-  private static func formatted(_ source: String) async -> String? {
+  private static func formatted(_ source: String) async -> MarkdownFormatter.Result? {
     guard !Task.isCancelled else { return nil }
     return try? MarkdownFormatter.format(source)
   }
@@ -223,20 +223,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
         present(alert, animated: true)
         return
       }
-      guard !result.utf8.elementsEqual(source.utf8) else { return }
-
-      // A shortened document can put an old UTF-16 offset inside a composed character.
-      let updated = result as NSString
-      func offset(_ position: Int) -> Int {
-        guard position < updated.length, position < source.utf16.count else {
-          return updated.length
-        }
-        return updated.rangeOfComposedCharacterSequence(at: position).location
-      }
-      let selection = textView.selectedRanges.map {
-        NSRange(offset($0.location)..<offset(NSMaxRange($0)))
-      }
-      replaceDocument(with: result, selection: selection)
+      guard !result.text.utf8.elementsEqual(source.utf8) else { return }
+      replaceDocument(with: result.text, selection: textView.selectedRanges.map(result.selection))
     }
   }
 
