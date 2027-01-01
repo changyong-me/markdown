@@ -72,14 +72,24 @@ extension EditorTests {
     let name = url.deletingPathExtension().lastPathComponent
     let saved = files.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name))
       .firstMatch
-    if !saved.isHittable {
+    var canTapSavedFile: Bool { saved.exists && saved.isHittable }
+    if !canTapSavedFile {
       let browse = files.tabBars.buttons["둘러보기"]
       try #require(browse.wait(for: \.isHittable, toEqual: true, timeout: 5))
       browse.tap()
       // A second tap returns to Locations if Files restored a folder.
       browse.tap()
       files.staticTexts["나의 iPhone"].firstMatch.tap()
-      try #require(saved.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      try #require(files.cells.firstMatch.waitForExistence(timeout: 10))
+      // Files creates distant cells only as they scroll into view.
+      let start = files.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+      let end = files.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+      let deadline = ContinuousClock.now + .seconds(10)
+      while !canTapSavedFile && ContinuousClock.now < deadline {
+        start.press(
+          forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+      }
+      try #require(canTapSavedFile)
     }
     saved.tap()
     let markdown = files.buttons["Markdown"]

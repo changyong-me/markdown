@@ -11,9 +11,12 @@ if [ -z "$group" ] || [ ! -d "$group/File Provider Storage" ]; then
   exit 1
 fi
 
-TEST_RUNNER_FILES_ROOT="$group/File Provider Storage" \
-  xcodebuild test -project Markdown.xcodeproj -scheme Markdown \
-    -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-    '-only-testing:MarkdownUITests/EditorTests/editsOriginalFromFiles()' \
-    '-only-testing:MarkdownUITests/EditorTests/retryAfterBackgroundSaveFailureOpensTheRequestedDocument()' \
-    "$@"
+export TEST_RUNNER_FILES_ROOT="$group/File Provider Storage"
+set -- -project Markdown.xcodeproj -scheme Markdown \
+  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO "$@"
+
+# 두 검사를 한 실행기에서 돌리면 Xcode가 두 번째 검사 도중 실행기를 종료할 수 있습니다.
+xcodebuild test "$@" \
+  '-only-testing:MarkdownUITests/EditorTests/editsOriginalFromFiles()'
+xcodebuild test-without-building "$@" \
+  '-only-testing:MarkdownUITests/EditorTests/retryAfterBackgroundSaveFailureOpensTheRequestedDocument()'
