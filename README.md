@@ -57,6 +57,8 @@ xcodebuild test -project Markdown.xcodeproj -scheme Markdown \
   -parallel-testing-enabled NO
 ```
 
-기본 UI 테스트는 가져온 사본을 편집하고 원본이 그대로인지 확인합니다. 파일 앱에서 연 원본에 직접 저장되는지도 확인하려면 한국어로 설정한 iPhone 시뮬레이터를 부팅하고 `xcrun simctl list devices booted`에서 기기의 UDID를 찾아 `scripts/test-files.sh <UDID>`를 실행합니다. 이 검사는 ‘나의 iPhone’에 임시 문서를 만들고 편집한 뒤 같은 위치에서 파일 내용을 바이트 단위로 비교합니다.
+기본 UI 테스트는 가져온 사본을 편집하고 원본이 그대로인지 확인합니다. 파일 앱에서 문서를 열고 저장하는 과정까지 확인하려면 한국어로 설정한 iPhone 시뮬레이터를 부팅하고 `xcrun simctl list devices booted`에서 기기의 UDID를 찾아 `scripts/test-files.sh <UDID>`를 실행합니다.
+
+첫 번째 검사는 ‘나의 iPhone’에 임시 문서를 만들어 편집한 뒤 원본에 저장된 내용을 바이트 단위로 비교합니다. 두 번째 검사는 다른 문서를 열 때 저장에 실패하는 상황을 재현합니다. **다시 시도**를 누르면 편집하던 문서가 저장되고 선택한 문서가 열리는지 확인합니다.
 
 한글 조합이나 서식 갱신을 변경했다면 **굵게**를 누르고 두벌식 키보드로 ㅎ·ㅏ·ㄴ·ㄱ·ㅡ·ㄹ을 차례로 입력한 뒤, 키보드를 닫아도 `**한글**`의 기호와 굵기가 유지되는지 확인합니다.
