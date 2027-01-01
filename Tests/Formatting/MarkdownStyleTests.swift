@@ -111,11 +111,7 @@ struct MarkdownStyleTests {
     "> ```swift\n> 코드", "- ```swift\n  코드", "> ```swift\n> 코드\n> ```", "- ```swift\n  코드\n  ```",
   ])
   func codeStyleStopsWhenItsQuoteOrListEnds(block: String) throws {
-    let view = UITextView(usingTextLayoutManager: true)
-    let renderer = MarkdownStyle.Renderer(view)
-    view.text = block + "\n본문"
-    renderer.render()
-    let storage = view.textStorage
+    let storage = render(block + "\n본문")
     #expect(storage.value(.backgroundColor, at: "코드") != nil)
     #expect(storage.value(.backgroundColor, at: "본문") == nil)
     view.selectedRanges = [NSRange(location: storage.length, length: 0)]

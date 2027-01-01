@@ -184,22 +184,19 @@ extension MarkdownStyle {
 extension MarkdownStyle {
   @MainActor
   final class Renderer: NSObject, @MainActor NSTextStorageDelegate {
+    private struct Changes {
+      let prefix: Int
+      let suffix: Int
+      var fragment: (offset: Int, style: MarkdownStyle)?
+      var document: MarkdownSource?
+    }
+
     private static let synchronousLimit = 2048
     private(set) var rendering: Task<Void, Never>?
     private let view: UITextView
-    private enum Snapshot {
-      case displayed(MarkdownStyle)
-      case parsed(MarkdownSource)
-      case edited(previous: MarkdownStyle, prefix: Int, suffix: Int)
-    }
-
-    private var snapshot: Snapshot?
-    private var fragment: (offset: Int, style: MarkdownStyle)?
-
-    private var current: MarkdownStyle? {
-      guard case .displayed(let style) = snapshot else { return nil }
-      return style
-    }
+    private var displayed: MarkdownStyle?
+    private var changes: Changes? = Changes(prefix: 0, suffix: 0)
+    private var current: MarkdownStyle? { changes == nil ? displayed : nil }
 
     init(_ view: UITextView) {
       self.view = view
@@ -215,29 +212,27 @@ extension MarkdownStyle {
       rendering?.cancel()
       rendering = nil
       // Keep both ends in the last complete snapshot's coordinates across rapid edits and IME.
-      let suffix = storage.length - NSMaxRange(edited)
-      switch snapshot {
-      case .displayed(let previous):
-        snapshot = .edited(previous: previous, prefix: edited.location, suffix: suffix)
-      case .edited(let previous, let start, let end):
-        snapshot = .edited(
-          previous: previous, prefix: min(start, edited.location),
-          suffix: min(end, suffix))
-      case .parsed, nil:
-        snapshot = nil
-      }
-      fragment = nil
+      changes = Changes(
+        prefix: min(changes?.prefix ?? Int.max, edited.location),
+        suffix: min(changes?.suffix ?? Int.max, storage.length - NSMaxRange(edited)))
     }
 
     func documentForEditing() -> MarkdownSource {
       if let current { return current.index }
-      if case .parsed(let source) = snapshot { return source }
-      rendering?.cancel()
-      rendering = nil
-      let source = MarkdownSource(view.textStorage.string)
-      snapshot = .parsed(source)
-      render()
-      return source
+      if let document = changes?.document { return document }
+      let document = MarkdownSource(view.textStorage.string)
+      changes?.document = document
+      // Return can immediately invalidate this parse. Keep attribute writes out of UIKit's
+      // shouldChangeTextInRanges callback, and reuse the tree if the command leaves it intact.
+      if rendering != nil {
+        rendering?.cancel()
+        rendering = Task { [weak self] in
+          guard !Task.isCancelled, let self else { return }
+          rendering = nil
+          render()
+        }
+      }
+      return document
     }
 
     func render(afterTyping: Bool = false) {
@@ -246,7 +241,7 @@ extension MarkdownStyle {
         if !afterTyping { display(current, at: 0) }
         return
       }
-      if case .parsed(let source) = snapshot {
+      if let source = changes?.document {
         apply(MarkdownStyle(source))
         return
       }
@@ -273,8 +268,8 @@ extension MarkdownStyle {
     }
 
     private func apply(_ style: MarkdownStyle) {
-      snapshot = .displayed(style)
-      fragment = nil
+      displayed = style
+      changes = nil
       display(style, at: 0)
     }
 
@@ -282,17 +277,17 @@ extension MarkdownStyle {
       let text = view.textStorage.mutableString
       // Never start partway through a fence, list or paragraph. Leave oversized blocks to
       // the background render instead of presenting a guessed interpretation of their tail.
-      guard case .edited(let document, let prefix, let suffix) = snapshot else { return }
-      let start = document.blockBoundaries.integerLessThan(prefix) ?? 0
+      guard let displayed, let changes else { return }
+      let start = displayed.blockBoundaries.integerLessThan(changes.prefix) ?? 0
       // A change such as an opening fence can affect subsequent blocks too.
-      let delta = text.length - document.length
+      let delta = text.length - displayed.length
       let limit = start + Self.synchronousLimit - delta
-      guard limit >= 0, let oldEnd = document.blockBoundaries.integerLessThanOrEqualTo(limit),
-        oldEnd >= document.length - suffix
+      guard limit >= 0, let oldEnd = displayed.blockBoundaries.integerLessThanOrEqualTo(limit),
+        oldEnd >= displayed.length - changes.suffix
       else { return }
       let end = oldEnd + delta
       let style = MarkdownStyle(MarkdownSource(text.substring(with: NSRange(start..<end))))
-      fragment = (start, style)
+      self.changes?.fragment = (start, style)
       display(style, at: start)
     }
 
@@ -318,7 +313,9 @@ extension MarkdownStyle {
       let caret = range.location
       if let current, caret <= current.length {
         view.typingAttributes = current.typingAttributes(at: caret, theme: theme)
-      } else if let (start, style) = fragment, (start...start + style.length).contains(caret) {
+      } else if let (start, style) = changes?.fragment,
+        (start...start + style.length).contains(caret)
+      {
         view.typingAttributes = style.typingAttributes(at: caret - start, theme: theme)
       }
     }
