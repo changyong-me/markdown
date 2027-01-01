@@ -260,7 +260,15 @@ extension MarkdownFormatter {
           write(to: before.line.startIndex, after.line.startIndex)
           return
         }
-        if let x = before.start(a), let y = after.start(b) { write(to: x, y) }
+        if let x = before.start(a), let y = after.start(b) {
+          write(to: x, y)
+          if (a as? ListItem)?.checkbox != nil,
+            let box = before.line[x...].firstIndex(of: "["),
+            let printed = after.line[y...].firstIndex(of: "[")
+          {
+            write(to: box, printed)
+          }
+        }
         let start = new.startIndex
         for (child, printed) in zip(a.children, b.children) {
           visit(child, printed, quotes: quotes + (a is BlockQuote ? 1 : 0))
@@ -277,6 +285,12 @@ extension MarkdownFormatter {
         }
         if let code = a as? InlineCode, let body = printed.range(of: code.code, options: .literal) {
           spellings.code(original, as: printed[body], quotes: quotes) { line, output in
+            write(to: line.startIndex, output.startIndex)
+            write(to: line.endIndex, output.endIndex)
+          }
+        } else if a is InlineHTML {
+          let lines = Lines.rows(original, quotes: quotes)
+          for (line, output) in zip(lines, Lines.rows(printed, quotes: quotes)) {
             write(to: line.startIndex, output.startIndex)
             write(to: line.endIndex, output.endIndex)
           }
@@ -298,7 +312,12 @@ extension MarkdownFormatter {
             let opener = old[..<x].firstIndex(where: { $0 == "\"" || $0 == "'" || $0 == "(" }),
             let quote = new[..<y].firstIndex(of: "\"")
           {
-            writeText(title, from: old[opener..<x].dropFirst(), in: new[quote..<y].dropFirst())
+            let input = Lines.rows(old[opener..<x].dropFirst(), quotes: quotes)
+            let output = Lines.rows(new[quote..<y].dropFirst(), quotes: quotes)
+            let lines = title.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
+            for (text, (line, printed)) in zip(lines, zip(input, output)) {
+              writeText(String(text), from: line, in: printed)
+            }
           }
         }
         write(to: x, y)
@@ -365,9 +384,7 @@ extension MarkdownFormatter {
         content = content.dropFirst().dropLast()
       }
       var rest = printed
-      let rows = content.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
-      for (index, row) in rows.enumerated() {
-        let line = index == 0 ? row : Lines.content(row, quotes: quotes)
+      for line in Lines.rows(content, quotes: quotes) {
         guard rest.utf8.starts(with: line.utf8) else { break }
         let end = rest.utf8.index(rest.startIndex, offsetBy: line.utf8.count)
         emit(line, rest[..<end])
@@ -399,6 +416,14 @@ extension MarkdownFormatter {
       row += 1
       line = Self.content(lines[row], quotes: quotes)
       column = nil
+    }
+
+    static func rows(_ text: Substring, quotes: Int) -> [Substring] {
+      var rows = text.split(omittingEmptySubsequences: false, whereSeparator: isLineEnding)
+      for index in rows.indices.dropFirst() {
+        rows[index] = content(rows[index], quotes: quotes)
+      }
+      return rows
     }
 
     static func content(_ row: Substring, quotes: Int) -> Substring {
