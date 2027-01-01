@@ -174,6 +174,8 @@ struct MarkdownEdit {
           selection: selection)
       }
       let dropUnderline = syntax.setext != nil && format != .quote
+      var toBody = format == .body
+      if case .heading = format { toBody = remove }
       var updated = ""
       var next = lineRange.location
       var shift = 0
@@ -194,12 +196,22 @@ struct MarkdownEdit {
         shift += delta
       }
 
-      let edited = lines.dropLast(dropUnderline ? 1 : 0)
-      for (index, line) in edited.enumerated() {
-        line.apply(format, remove: remove, number: index + 1, syntax: syntax, replace: replace)
-      }
-      if dropUnderline, let last = edited.last?.source, let underline = lines.last?.source {
-        replace(last.base[last.endIndex..<underline.endIndex], with: "")
+      for (index, line) in lines.enumerated() {
+        if dropUnderline, index > 0, index == lines.count - 1 {
+          let last = lines[index - 1].source
+          replace(last.base[last.endIndex..<line.source.endIndex], with: "")
+        } else {
+          line.apply(format, remove: remove, number: index + 1, syntax: syntax, replace: replace)
+        }
+        if toBody, let gap = syntax.headingSeparators[line.source.endIndex] {
+          let end = gap.startIndex.utf16Offset(in: gap.base)
+          updated += text.substring(with: NSRange(next..<end))
+          updated += gap
+          next = end
+          // A caret at the end of the title stays before the new blank line.
+          if upper > end + shift { upper += gap.utf16.count }
+          shift += gap.utf16.count
+        }
       }
       updated += text.substring(with: NSRange(next..<NSMaxRange(lineRange)))
       if selection.length > 0 && selection.location == lineRange.location {

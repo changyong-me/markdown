@@ -1,4 +1,5 @@
 import Foundation
+import Markdown
 import Testing
 
 @testable import MarkdownApp
@@ -599,6 +600,68 @@ struct MarkdownEditTests {
         .edit(.image))
     #expect(image.applied(to: text) == "![🌙]()")
     #expect(image.selection == NSRange(location: 6, length: 0))
+  }
+
+  @Test(arguments: [
+    (MarkdownEdit.Heading.h1, "# 제목\n---", "제목\n\n---"),
+    (MarkdownEdit.Heading.h2, "제목\n---\n---", "제목\n\n---"),
+    (MarkdownEdit.Heading.h2, "## 제목 ##\r\n-----  \r\n뒤", "제목\r\n\r\n-----  \r\n뒤"),
+    (MarkdownEdit.Heading.h1, "첫째 🧑‍💻\r제목\r===\r---", "첫째 🧑‍💻\r제목\r\r---"),
+  ])
+  func removingHeadingKeepsTheFollowingRule(
+    level: MarkdownEdit.Heading, source: String, expected: String
+  ) throws {
+    let selection = (source as NSString).range(of: "제목")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    let active = MarkdownEdit.Command.lines(.heading(level))
+    #expect(context.isActive(active))
+    for command in [active, .lines(.body)] {
+      let edit = try #require(context.edit(command))
+      let result = edit.applied(to: source)
+      #expect(result == expected)
+      #expect(edit.selection == (expected as NSString).range(of: "제목"))
+      let parsed = MarkdownSource(result)
+      #expect(parsed.document.child(at: 0) is Paragraph)
+      #expect(parsed.document.child(at: 1) is ThematicBreak)
+      let after = MarkdownEdit.Context(document: parsed, selection: edit.selection)
+      #expect(after.isActive(.lines(.body)))
+      #expect(!after.isActive(.lines(.heading(.h2))))
+    }
+  }
+
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func separatingRuleKeepsQuoteAndCaretOnTitle(newline: String) throws {
+    let title = "- > 제목 🧑‍💻"
+    let source = [title, "  > ---", "  > ---"].joined(separator: newline)
+    let selection = (source as NSString).range(of: "---")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    let edit = try #require(context.edit(.lines(.heading(.h2))))
+    let result = edit.applied(to: source)
+    #expect(result == [title, "  > ", "  > ---"].joined(separator: newline))
+    #expect(edit.selection == NSRange(location: title.utf16.count, length: 0))
+    let parsed = MarkdownSource(result)
+    let quote = try #require(
+      parsed.document.child(at: 0)?.child(at: 0)?.child(at: 0) as? BlockQuote)
+    #expect(quote.child(at: 0) is Paragraph)
+    #expect(quote.child(at: 1) is ThematicBreak)
+  }
+
+  @Test(arguments: [
+    (MarkdownEdit.LineFormat.body, "# 제목\n\n---", "제목\n\n---"),
+    (MarkdownEdit.LineFormat.body, "# 제목\n본문", "제목\n본문"),
+    (MarkdownEdit.LineFormat.body, "# 제목\n***", "제목\n***"),
+    (MarkdownEdit.LineFormat.body, "제목\n---\n- - -", "제목\n- - -"),
+    (MarkdownEdit.LineFormat.body, "> # 제목\n---", "> 제목\n---"),
+    (MarkdownEdit.LineFormat.heading(.h3), "# 제목\n---", "### 제목\n---"),
+    (MarkdownEdit.LineFormat.heading(.h3), "제목\n---\n---", "### 제목\n---"),
+  ])
+  func keepsSpacingWhenTheRuleCannotBecomeAnUnderline(
+    format: MarkdownEdit.LineFormat, source: String, expected: String
+  ) throws {
+    let selection = (source as NSString).range(of: "제목")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    let edit = try #require(context.edit(.lines(format)))
+    #expect(edit.applied(to: source) == expected)
   }
 }
 

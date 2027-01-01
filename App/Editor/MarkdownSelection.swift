@@ -62,6 +62,7 @@ extension MarkdownEdit {
     private(set) var touchesInlineCode = false
     private(set) var lines: [Line] = []
     private(set) var lineRange: NSRange
+    private(set) var headingSeparators: [String.Index: Substring] = [:]
     let newline: String
     var inLink = false
     var inCodeBlock = false
@@ -130,6 +131,19 @@ extension MarkdownEdit {
         let end = NSMaxRange(outer)
         // Block ranges can omit leading indentation and trailing whitespace.
         guard selectedLines.location <= end, NSMaxRange(selectedLines) >= start else { return }
+        // A sibling rule made of consecutive dashes can become a Setext underline.
+        // Keep the actual line ending and container prefix only for adjacent blocks.
+        if node is Markdown.Heading, node.childCount > 0,
+          let rule = node.parent?.child(at: node.indexInParent + 1) as? ThematicBreak,
+          let row = rule.range?.lowerBound.line, row > 1,
+          let range = document.range(of: rule), let marker = Range(range, in: document.source),
+          document.source[marker].wholeMatch(of: /-+[ \t]*/) != nil
+        {
+          let previous = document.lines[row - 2].endIndex
+          if previous.utf16Offset(in: document.source) == end {
+            headingSeparators[previous] = document.source[previous..<marker.lowerBound]
+          }
+        }
         // Only Setext headings span multiple lines. Include any quote prefix on the first.
         if let heading = node as? Markdown.Heading, let bounds = heading.range,
           bounds.lowerBound.line < bounds.upperBound.line,
