@@ -9,7 +9,7 @@ struct EditorCompositionTests {
   func headingAndBodyUseTheirOwnFontsWhileTyping(lineBreaks: Int, pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     let prefix =
       lineBreaks == 0
@@ -60,7 +60,7 @@ struct EditorCompositionTests {
   {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     let prefix = longDocument ? String(repeating: "본문 단락\n\n", count: 400) : ""
     text.insertText(prefix + "# Title")
@@ -91,7 +91,7 @@ struct EditorCompositionTests {
   func headingPrefixKeepsOneFontAcrossMarkers() async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     await editor.styles.rendering?.value
     text.insertText("## ")
@@ -107,7 +107,7 @@ struct EditorCompositionTests {
   func typingInsideAndAfterCode(pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     await editor.styles.rendering?.value
     func isMonospaced() throws -> Bool {
@@ -138,7 +138,7 @@ struct EditorCompositionTests {
   func defersBoldUntilCompositionEnds() async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     text.text = "****"
     text.selectedRanges = [NSRange(location: 2, length: 0)]
@@ -165,7 +165,7 @@ struct EditorCompositionTests {
   @Test
   func openingAFenceRestylesTheNextHeadingImmediately() async throws {
     let document = MarkdownDocument(fileURL: URL.temporaryDirectory.appending(component: "note.md"))
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     let prefix = String(repeating: "본문\n\n", count: 600)
     text.insertText(prefix + "\n# Title\n\n본문")
@@ -182,7 +182,7 @@ struct EditorCompositionTests {
   func editingCodeInALongDocumentKeepsItsSyntaxAtTheCaret(longBlock: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     let document = MarkdownDocument(fileURL: file)
-    let editor = EditorViewController(document: document, onClose: {}, onShare: {})
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
     let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
     let prefix =
       longBlock

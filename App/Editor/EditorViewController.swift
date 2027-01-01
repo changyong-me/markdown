@@ -4,7 +4,7 @@ import UIKit
 final class EditorViewController: UIViewController, UITextViewDelegate {
   private let document: MarkdownDocument
   private let onClose: () -> Void
-  private let onShare: () -> Void
+  private let onDocumentAction: (DocumentAction) -> Void
   private let textView = UITextView(usingTextLayoutManager: true)
   private(set) lazy var styles = MarkdownStyle.Renderer(textView)
   private let history = History()
@@ -19,10 +19,13 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     editor.history.update(editor.textView.undoManager)
   }
 
-  init(document: MarkdownDocument, onClose: @escaping () -> Void, onShare: @escaping () -> Void) {
+  init(
+    document: MarkdownDocument, onClose: @escaping () -> Void,
+    onDocumentAction: @escaping (DocumentAction) -> Void
+  ) {
     self.document = document
     self.onClose = onClose
-    self.onShare = onShare
+    self.onDocumentAction = onDocumentAction
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -56,10 +59,15 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     ])
 
     let close = button("문서 닫기", "chevron.backward", "editor.close") { editor in
-      editor.view.endEditing(true)
-      editor.onClose()
+      editor.requestClose()
     }
     navigationItem.leftBarButtonItem = close
+    navigationItem.style = .editor
+    navigationItem.renameDelegate = self
+    navigationItem.titleMenuProvider = { [weak self] suggested in
+      self?.documentMenu(suggested)
+    }
+    document.onMove = { [weak self] in self?.updateTitle() }
     let options = UIBarButtonItem(
       image: UIImage(systemName: "ellipsis"),
       menu: UIMenu(children: [
@@ -80,8 +88,19 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     reload()
   }
 
-  private func reload() {
+  func requestClose() {
+    // Commit the navigation bar's pending rename before queuing a close.
+    navigationController?.view.endEditing(true)
+    onClose()
+  }
+
+  private func updateTitle() {
     title = document.fileURL.deletingPathExtension().lastPathComponent
+    navigationItem.documentProperties = UIDocumentProperties(url: document.fileURL)
+  }
+
+  private func reload() {
+    updateTitle()
     textView.font = .preferredFont(forTextStyle: .body)
     textView.textColor = .label
     textView.text = document.text
@@ -133,9 +152,6 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     let find = UIAction(title: "찾기 및 대치", image: UIImage(systemName: "magnifyingglass")) {
       [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: true)
     }
-    let share = UIAction(title: "공유", image: UIImage(systemName: "square.and.arrow.up")) {
-      [weak self] _ in self?.onShare()
-    }
     let headings = styles.current?.headings ?? []
     let rows = headings.map { heading in
       let indent = String(repeating: "  ", count: heading.level - 1)
@@ -148,7 +164,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       }
     }
     let outline = UIMenu(title: "목차", image: UIImage(systemName: "list.bullet"), children: rows)
-    return rows.isEmpty ? [find, share] : [outline, find, share]
+    return rows.isEmpty ? [find] : [outline, find]
   }
 }
 
@@ -231,5 +247,35 @@ extension EditorViewController {
       dismiss,
     ]
     return toolbar
+  }
+}
+
+extension EditorViewController: UINavigationItemRenameDelegate {
+  enum DocumentAction: Equatable {
+    case rename(String)
+    case move, duplicate, share
+  }
+
+  func navigationItem(_ navigationItem: UINavigationItem, didEndRenamingWith title: String) {
+    let previous = document.fileURL.deletingPathExtension().lastPathComponent
+    // UIKit has already set the proposed title. Wait for the file presenter to confirm the move.
+    navigationItem.title = previous
+    guard title != previous, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return }
+    onDocumentAction(.rename(title))
+  }
+
+  private func documentMenu(_ suggested: [UIMenuElement]) -> UIMenu {
+    func item(_ title: String, _ symbol: String, _ action: DocumentAction) -> UIAction {
+      UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in
+        self?.onDocumentAction(action)
+      }
+    }
+    return UIMenu(
+      children: suggested + [
+        item("이동", "folder", .move),
+        item("복제", "plus.square.on.square", .duplicate),
+        item("공유", "square.and.arrow.up", .share),
+      ])
   }
 }

@@ -44,6 +44,34 @@ struct MarkdownDocumentTests {
   }
 
   @Test
+  func retriesReadOnlyDocumentAtItsOriginalURL() async throws {
+    let files = FileManager.default
+    let url = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
+    defer { try? files.removeItem(at: url) }
+    let original = Data("원문".utf8)
+    try original.write(to: url)
+    let file = MarkdownDocument(fileURL: url)
+    try #require(await file.openForEditing())
+    file.replaceText("원문!")
+
+    try files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+    try #require(await !file.finishEditing())
+    #expect(file.fileURL == url)
+    #expect(file.hasUnsavedChanges)
+    #expect(!file.documentState.contains(.closed))
+    #expect(try Data(contentsOf: url) == original)
+    let copy = try file.writeRecoveryCopy()
+    defer { try? files.removeItem(at: copy) }
+    #expect(try Data(contentsOf: copy) == Data("원문!".utf8))
+
+    try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+    try #require(await file.finishEditing())
+    #expect(file.fileURL == url)
+    #expect(file.documentState.contains(.closed))
+    #expect(try Data(contentsOf: url) == Data("원문!".utf8))
+  }
+
+  @Test
   func reloadDoesNotDiscardUnsavedEdits() async throws {
     let url = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     defer { try? FileManager.default.removeItem(at: url) }
