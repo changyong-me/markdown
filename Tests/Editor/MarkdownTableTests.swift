@@ -71,6 +71,20 @@ struct MarkdownTableTests {
     #expect(after.edit(.align(.center))?.replacement == "상품 | 지역\n--- | ---\n사과 | 대구")
   }
 
+  @Test(arguments: [
+    ("| A |\n:---:", MarkdownEdit.Command.align(.center), "| A |\n|---"),
+    ("A | B\n-: | ---", .align(.right), "A | B\n|- | ---"),
+  ])
+  func clearsAlignment(source: String, command: MarkdownEdit.Command, expected: String) throws {
+    let context = MarkdownEdit.Context(
+      document: MarkdownSource(source), selection: (source as NSString).range(of: "A"))
+    let edit = try #require(context.edit(command))
+    #expect(edit.replacement == expected)
+    let after = MarkdownEdit.Context(
+      document: MarkdownSource(edit.replacement), selection: edit.selection)
+    #expect(after.inTable)
+  }
+
   @Test
   func escapedTablePipeBelongsToTheFirstColumn() throws {
     let source = "가|나\n---|---:\na\\\\|b|c"
@@ -109,16 +123,20 @@ struct MarkdownTableTests {
 
   @Test
   func quotedTableKeepsMarkerWidthsPaddingAndLineEndings() throws {
-    let source = "> A | B\r\n> :----\t|  -:  \r\n> x | y"
+    let source = "> A | B\r\n> :----\t|  -:  \n> x | y"
     let context = MarkdownEdit.Context(
       document: MarkdownSource(source), selection: (source as NSString).range(of: "B"))
     #expect(context.isActive(.align(.right)))
     let edit = try #require(context.edit(.align(.center)))
     let after = (source as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
-    #expect(after == "> A | B\r\n> :----\t|  :-:  \r\n> x | y")
+    #expect(after == "> A | B\r\n> :----\t|  :-:  \n> x | y")
     let add = try #require(context.edit(.addRow))
     let inserted = (source as NSString).replacingCharacters(in: add.range, with: add.replacement)
-    #expect(inserted == "> A | B\r\n> :----\t|  -:  \r\n> |  |  |\r\n> x | y")
+    #expect(inserted == "> A | B\r\n> :----\t|  -:  \n> |  |  |\n> x | y")
+    let added = MarkdownEdit.Context(document: MarkdownSource(inserted), selection: add.selection)
+    let undo = try #require(added.edit(.removeRow))
+    #expect(
+      (inserted as NSString).replacingCharacters(in: undo.range, with: undo.replacement) == source)
   }
 
   @Test
@@ -172,5 +190,19 @@ struct MarkdownTableTests {
     #expect(context.edit(.removeColumn) == nil)
     #expect(context.edit(.addRow) == nil)
     #expect(context.edit(.align(.left)) == nil)
+  }
+
+  @Test(arguments: ["abc", ""])
+  func removesInlineCodeOnlyInAValidCell(content: String) {
+    let header = "| `\(content)` | B |\n| - | - |\n"
+    let caret = NSRange(3..<3)
+    let command = MarkdownEdit.Command.surround(.inlineCode)
+    let valid = MarkdownEdit.Context(
+      document: MarkdownSource(header + "| a | b |"), selection: caret)
+    let malformed = MarkdownEdit.Context(
+      document: MarkdownSource(header + "| a | b | c |"), selection: caret)
+    #expect(valid.edit(command)?.replacement == content)
+    #expect(!malformed.canApply(command))
+    #expect(malformed.edit(command) == nil)
   }
 }

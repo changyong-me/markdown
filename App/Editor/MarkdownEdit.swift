@@ -51,8 +51,10 @@ struct MarkdownEdit {
     func canApply(_ command: Command) -> Bool {
       if syntax.inCodeBlock { return command == .codeBlock && syntax.fence != nil }
       if syntax.splitsInlineCode { return false }
-      if let code = syntax.marks[.inlineCode], selection != code.outer {
-        return command == .surround(.inlineCode)
+      if let code = syntax.marks[.inlineCode], selection != code.outer,
+        command != .surround(.inlineCode)
+      {
+        return false
       }
       if inTable {
         guard let grid else { return false }

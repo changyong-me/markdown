@@ -147,7 +147,7 @@ extension MarkdownEdit {
         if !empty.left.hasSuffix("|") { empty.left += "|" }
         empty.right = "|"
         empty.cells = Array(repeating: "  ", count: empty.cells.count)
-        result[targetRow - 1].end = newline
+        if empty.end.isEmpty { result[targetRow - 1].end = newline }
         result.insert(empty, at: targetRow)
       case .removeRow:
         let removed = result.remove(at: row)
@@ -159,6 +159,8 @@ extension MarkdownEdit {
         let add = command == .addColumn
         for index in result.indices {
           if add {
+            // A trailing backslash would escape the new pipe in GFM.
+            if result[index].cells[column].hasSuffix("\\") { result[index].cells[column] += " " }
             result[index].cells.insert(index == 1 ? " --- " : "  ", at: column + 1)
           } else {
             result[index].cells.remove(at: column)
@@ -173,7 +175,7 @@ extension MarkdownEdit {
           if result[index].right.isEmpty
             && (cells.count == 1 || cells.last?.allSatisfy(\.isTablePadding) == true)
           {
-            result[index].right = "|"
+            result[index].right = cells.last?.hasSuffix("\\") == true ? " |" : "|"
           }
         }
         targetColumn = add ? column + 1 : min(column, result[0].cells.count - 1)
@@ -185,6 +187,16 @@ extension MarkdownEdit {
         let right = choice != alignment && choice != .left ? ":" : ""
         result[1].cells[column] = cell.replacing(/\S+/, with: left + dashes + right)
       default: return nil
+      }
+      // Setext underlines and list markers take precedence over table delimiters.
+      let delimiter = result[1]
+      if !delimiter.left.hasSuffix("|") {
+        let first = delimiter.cells[0]
+        let underline =
+          delimiter.cells.count == 1 && delimiter.right.isEmpty && !first.contains(":")
+        if underline || first.wholeMatch(of: /[ \t]*-[ \t]+/) != nil {
+          result[1].left += "|"
+        }
       }
       let line = result[targetRow]
       let cell = line.cells[targetColumn]
