@@ -227,8 +227,8 @@ extension EditorViewController {
       image: UIImage(systemName: "textformat"),
       menu: UIMenu(children: [
         emphasis,
-        shortcut("제목", "textformat.size.larger", .lines(.title)),
-        shortcut("부제목", "textformat.size", .lines(.subtitle)),
+        shortcut("제목", "textformat.size.larger", .lines(.heading(.h1))),
+        shortcut("부제목", "textformat.size", .lines(.heading(.h2))),
         shortcut("글머리 기호", "list.bullet", .lines(.bullet)),
         shortcut("번호 매기기", "list.number", .lines(.numbered)),
         shortcut("인용문", "text.quote", .lines(.quote)),

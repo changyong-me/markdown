@@ -16,6 +16,8 @@ struct MarkdownEditTests {
     ("- [ ] ", ""),
     ("2) [X] 빵", "2) [X] 빵\n3) [ ] "),
     ("- [ ]", ""),
+    ("> 3) [x] 물", "> 3) [x] 물\n> 4) [ ] "),
+    ("> - [ ] ", "> "),
   ])
   func returnKey(source: String, expected: String) throws {
     let caret = NSRange(location: source.utf16.count, length: 0)
@@ -78,19 +80,27 @@ struct MarkdownEditTests {
   }
 
   @Test(arguments: [
-    (MarkdownEdit.LineFormat.checklist, "1. [x] 달걀", "달걀"),
-    (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "빵"),
-    (MarkdownEdit.LineFormat.checklist, "- [ ]", ""),
+    (MarkdownEdit.LineFormat.checklist, "1. [x] 달걀", "1. 달걀"),
+    (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "2) 빵"),
+    (MarkdownEdit.LineFormat.checklist, "- [ ]", "- "),
     (
       MarkdownEdit.LineFormat.checklist, "1. [x] 달걀\r\n2) [X] 빵\r\n물",
       "1. [x] 달걀\r\n2) [X] 빵\r\n- [ ] 물"
     ),
     (MarkdownEdit.LineFormat.numbered, "1. 사과\n2. 우유", "사과\n우유"),
     (MarkdownEdit.LineFormat.numbered, "사과\n우유", "1. 사과\n2. 우유"),
-    (MarkdownEdit.LineFormat.checklist, "- [x] 달걀\n- [ ] 물", "달걀\n물"),
+    (MarkdownEdit.LineFormat.checklist, "- [x] 달걀\n- [ ] 물", "- 달걀\n- 물"),
     (MarkdownEdit.LineFormat.checklist, "- [x] 달걀\n물", "- [x] 달걀\n- [ ] 물"),
-    (MarkdownEdit.LineFormat.title, "# 제목", "제목"),
-    (MarkdownEdit.LineFormat.quote, "## 제목", "> 제목"),
+    (MarkdownEdit.LineFormat.heading(.h1), "# 제목", "제목"),
+    (MarkdownEdit.LineFormat.quote, "## 제목", "> ## 제목"),
+    (MarkdownEdit.LineFormat.numbered, "- [x] 완료", "1. [x] 완료"),
+    (MarkdownEdit.LineFormat.bullet, "1. [X] 완료", "- [X] 완료"),
+    (MarkdownEdit.LineFormat.checklist, "3) 물", "3) [ ] 물"),
+    (MarkdownEdit.LineFormat.quote, "> ## 제목", "## 제목"),
+    (MarkdownEdit.LineFormat.body, "> ## 제목", "> 제목"),
+    (MarkdownEdit.LineFormat.heading(.h6), "> ## 제목", "> ###### 제목"),
+    (MarkdownEdit.LineFormat.indent, "> - [x] 물", ">   - [x] 물"),
+    (MarkdownEdit.LineFormat.outdent, ">   - [x] 물", "> - [x] 물"),
     (MarkdownEdit.LineFormat.bullet, "- 사과\n* 우유", "사과\n우유"),
   ])
   func togglesOneFormatAcrossTheSelection(
@@ -100,6 +110,16 @@ struct MarkdownEditTests {
       .lines(format), to: source, selection: NSRange(0..<source.utf16.count))
     #expect(edit.applied(to: source) == expected)
     #expect(edit.selection == NSRange(0..<expected.utf16.count))
+  }
+
+  @Test
+  func changingPrefixesKeepsTheSelectedText() {
+    let source = "앞\r\n> 2) [X] 빵 🥖"
+    let selected = (source as NSString).range(of: "빵 🥖")
+    let edit = MarkdownEdit.apply(.lines(.checklist), to: source, selection: selected)
+    let result = edit.applied(to: source)
+    #expect(result == "앞\r\n> 2) 빵 🥖")
+    #expect((result as NSString).substring(with: edit.selection) == "빵 🥖")
   }
 
   @Test
