@@ -30,9 +30,11 @@ extension MarkdownEdit {
         /(?m)^((?:[ \t]*>[ \t]?)*)([ \t]*)(?:((?:[-+*]|[0-9]{1,9}[.)])[ \t]+)(\[[ xX]\](?:[ \t]+|$))?)?(#{1,6}(?:[ \t]+|$))?(.*\R?)/
       return content.matches(of: lines).map { match in
         let (_, quotes, indent, marker, task, heading, body) = match.output
+        let title = task == nil ? heading : nil
+        let text = task.map { content[$0.endIndex..<body.endIndex] } ?? body
         return Self(
           quotes: String(quotes), indent: String(indent), marker: String(marker ?? ""),
-          task: String(task ?? ""), heading: String(heading ?? ""), body: body)
+          task: String(task ?? ""), heading: String(title ?? ""), body: text)
       }
     }
 
@@ -48,7 +50,7 @@ extension MarkdownEdit {
       }
     }
 
-    mutating func apply(_ format: LineFormat, remove: Bool, number: Int) {
+    mutating func apply(_ format: LineFormat, remove: Bool, number: Int, syntax: Syntax) {
       switch format {
       case .body:
         heading = ""
@@ -67,17 +69,28 @@ extension MarkdownEdit {
       case .bullet, .numbered:
         if remove {
           marker = ""
-          task = ""
         } else if !has(format) {
           marker = format == .bullet ? "- " : "\(number). "
         }
       case .checklist:
         if marker.isEmpty { marker = "- " }
-        if remove { task = "" } else if task.isEmpty { task = "[ ] " }
-      case .indent:
-        indent += "  "
-      case .outdent:
-        indent.removeLast(indent.hasSuffix("  ") ? 2 : min(1, indent.count))
+        if remove {
+          task = ""
+        } else if task.isEmpty && body.prefixMatch(of: /\[[ xX]\](?:[ \t]|\R|$)/) == nil {
+          task = "[ ] "
+        }
+      case .indent, .outdent:
+        let sibling = format == .indent ? syntax.previousItem : syntax.parentItem
+        indent = sibling?.indent ?? ""
+        if format == .indent, let sibling {
+          indent += String(repeating: " ", count: sibling.marker.count)
+        }
+        // A nested numbered list has to start at 1 to interrupt the preceding paragraph.
+        if has(.numbered), let suffix = marker.firstIndex(where: { !$0.isNumber }) {
+          let base =
+            format == .outdent ? Int(sibling?.marker.prefix(while: \.isNumber) ?? "") ?? 0 : 0
+          marker = String(base + number) + marker[suffix...]
+        }
       }
     }
   }

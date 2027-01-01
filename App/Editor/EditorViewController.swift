@@ -207,7 +207,8 @@ extension EditorViewController {
       guard let self, textView.selectedRanges.count == 1,
         let range = textView.selectedRanges.first
       else { return }
-      perform(.apply(command, to: textView.textStorage.string, selection: range))
+      let context = MarkdownEdit.Context(source: textView.textStorage.string, selection: range)
+      if let edit = context.edit(command) { perform(edit) }
     }
   }
 
@@ -217,10 +218,10 @@ extension EditorViewController {
     let emphasis = UIMenu(
       options: .displayInline,
       children: [
-        shortcut("굵게", "bold", .surround("**")),
-        shortcut("기울임꼴", "italic", .surround("*")),
-        shortcut("취소선", "strikethrough", .surround("~~")),
-        shortcut("인라인 코드", "chevron.left.forwardslash.chevron.right", .surround("`")),
+        shortcut("굵게", "bold", .surround(.bold)),
+        shortcut("기울임꼴", "italic", .surround(.italic)),
+        shortcut("취소선", "strikethrough", .surround(.strikethrough)),
+        shortcut("인라인 코드", "chevron.left.forwardslash.chevron.right", .surround(.inlineCode)),
       ])
     emphasis.preferredElementSize = .small
     let format = UIBarButtonItem(
