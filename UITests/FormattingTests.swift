@@ -63,4 +63,66 @@ extension EditorTests {
     #expect(text.value as? String == "> ## 주제")
     app.buttons["editor.close"].tap()
   }
+
+  @Test
+  func formatsTheWholeDocumentWithoutOpeningTheKeyboardAndUndoesInOneStep() throws {
+    let source = "*   __하나__\n*   _둘_\n\n\n#   셋"
+    let expected = "- **하나**\n- *둘*\n\n# 셋"
+    try withImportedText(source) { app, text, name in
+      try format(in: app, expecting: expected)
+      #expect(!app.buttons["editor.dismissKeyboard"].exists)
+
+      text.tap()
+      app.buttons["editor.menu"].tap()
+      app.buttons["editor.undo"].tap()
+      #expect(text.value as? String == source)
+      app.buttons["editor.dismissKeyboard"].tap()
+      app.buttons["editor.menu"].tap()
+      app.buttons["editor.redo"].tap()
+      #expect(text.value as? String == expected)
+      app.buttons["editor.close"].tap()
+      try reopenImportedDocument(name, in: app)
+      #expect(text.value as? String == expected)
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  @Test
+  func typingAfterUndoingFormatResumesAtTheOriginalCaret() throws {
+    let source = "#   제목"
+    try withImportedText(source) { app, text, _ in
+      text.tap()
+      text.typeText("!")
+      try format(in: app, expecting: "# 제목!")
+      app.buttons["editor.menu"].tap()
+      app.buttons["editor.undo"].tap()
+      #expect(text.value as? String == source + "!")
+      text.typeText("?")
+      #expect(text.value as? String == source + "!?")
+      app.buttons["editor.close"].tap()
+    }
+  }
+
+  private func withImportedText(
+    _ source: String, check: (XCUIApplication, XCUIElement, String) throws -> Void
+  ) throws {
+    let name = "Format-" + String(UUID().uuidString.prefix(8))
+    let file = URL.temporaryDirectory.appending(component: "\(name).md")
+    try Data(source.utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let app = XCUIApplication()
+    app.open(file)
+    defer { app.terminate() }
+    let text = app.textViews["editor.text"]
+    try #require(text.waitForExistence(timeout: 20))
+    #expect(text.value as? String == source)
+    try check(app, text, name)
+  }
+
+  private func format(in app: XCUIApplication, expecting expected: String) throws {
+    app.buttons["editor.menu"].tap()
+    app.buttons["editor.format"].tap()
+    let formatted = app.textViews.matching(NSPredicate(format: "value == %@", expected)).firstMatch
+    try #require(formatted.waitForExistence(timeout: 10))
+  }
 }
