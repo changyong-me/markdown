@@ -26,12 +26,7 @@ struct MarkdownEdit {
       text = document.source as NSString
       self.selection = selection
       syntax = Syntax(document: document, selection: selection)
-      if let table = syntax.table {
-        grid = TableEdit(
-          text: text, range: table.range, columns: table.columns, selection: selection)
-      } else {
-        grid = nil
-      }
+      grid = syntax.table.flatMap { TableEdit($0, in: document, selection: selection) }
     }
 
     func isActive(_ command: Command) -> Bool {
@@ -56,8 +51,10 @@ struct MarkdownEdit {
     func canApply(_ command: Command) -> Bool {
       if syntax.inCodeBlock { return command == .codeBlock && syntax.fence != nil }
       if syntax.splitsInlineCode { return false }
-      if let code = syntax.marks[.inlineCode], selection != code.outer {
-        return command == .surround(.inlineCode)
+      if let code = syntax.marks[.inlineCode], selection != code.outer,
+        command != .surround(.inlineCode)
+      {
+        return false
       }
       if inTable {
         guard let grid else { return false }
