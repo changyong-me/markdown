@@ -38,6 +38,7 @@ extension MarkdownEdit {
     let node: ListItem
     let prefix: Substring
     let marker: Substring
+    let startsEmpty: Bool
     let number: Int?
     let task: Substring?
 
@@ -51,6 +52,7 @@ extension MarkdownEdit {
       self.node = node
       prefix = line[..<start]
       self.marker = marker
+      startsEmpty = marker.endIndex == line.endIndex
       number = node.parent is OrderedList ? Int(marker.prefix(while: \.isNumber)) : nil
       // cmark leaves empty and quoted checkboxes in the item's first paragraph.
       if node.checkbox != nil || node.child(at: 0) is Paragraph {
@@ -112,6 +114,7 @@ extension MarkdownEdit {
     }
 
     var hasQuoteMarker: Bool { quote?.isEmpty == false }
+    var canApplyChecklist: Bool { heading == nil && !(item?.node.child(at: 0) is BlockQuote) }
 
     private mutating func recordQuote(start: String.Index) {
       let rest = source[max(start, content.startIndex)...].drop { $0 == " " || $0 == "\t" }
@@ -198,13 +201,27 @@ extension MarkdownEdit {
       case .indent, .outdent:
         guard let item else { return }
         let sibling = format == .indent ? syntax.previousItem : syntax.parentItem
+        func nextColumn(_ column: Int, _ character: Character) -> Int {
+          column + (character == "\t" ? 4 - column % 4 : 1)
+        }
         // A sibling can start beside an ancestor's marker. Align to its column
         // without copying that marker onto the current line.
-        var column = sibling?.prefix.count ?? 0
-        if format == .indent, let sibling { column += sibling.marker.count }
-        let width = max(0, column - (item.prefix.count - indent.count))
-        let preserved = indent.prefix(width)
-        replace(indent, String(preserved) + String(repeating: " ", count: width - preserved.count))
+        var target = sibling?.prefix.reduce(0, nextColumn) ?? 0
+        if format == .indent, let sibling {
+          let end = target + sibling.symbol.count
+          let padded = sibling.marker.reduce(target, nextColumn)
+          // CommonMark counts one space for a blank first line or more than four columns.
+          target = sibling.startsEmpty || padded > end + 4 ? end + 1 : padded
+        }
+        var column = item.prefix[..<indent.startIndex].reduce(0, nextColumn)
+        var preserved = ""
+        for space in indent {
+          let next = nextColumn(column, space)
+          if next > target { break }
+          preserved.append(space)
+          column = next
+        }
+        replace(indent, preserved + String(repeating: " ", count: max(0, target - column)))
         // A nested numbered list has to start at 1 to interrupt the preceding paragraph.
         if item.number != nil {
           let base = format == .outdent ? sibling?.number ?? 0 : 0

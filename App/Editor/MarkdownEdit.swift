@@ -85,7 +85,7 @@ struct MarkdownEdit {
           return format == .indent ? syntax.previousItem != nil : !first.indent.isEmpty
         case .quote: return !isActive(command) || syntax.lines.contains(where: \.hasQuoteMarker)
         case .heading: return syntax.lines.allSatisfy { !$0.has(.checklist) }
-        case .checklist: return syntax.lines.allSatisfy { $0.has(.body) }
+        case .checklist: return syntax.lines.allSatisfy(\.canApplyChecklist)
         default: return true
         }
       case .link: return !syntax.inLink

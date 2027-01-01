@@ -120,6 +120,7 @@ struct MarkdownEditTests {
     (MarkdownEdit.LineFormat.checklist, "2) [X] 빵", "2) 빵"),
     (MarkdownEdit.LineFormat.checklist, "- [ ]", "- "),
     (MarkdownEdit.LineFormat.checklist, "-", "- [ ] "),
+    (MarkdownEdit.LineFormat.checklist, "> - 본문", "> - [ ] 본문"),
     (MarkdownEdit.LineFormat.heading(.h2), "2)", "2) ## "),
     (MarkdownEdit.LineFormat.checklist, "- > 2) [X] 완료", "- > 2) 완료"),
     (MarkdownEdit.LineFormat.numbered, "- > 2) [X] 완료", "- > [X] 완료"),
@@ -439,8 +440,22 @@ struct MarkdownEditTests {
     #expect(!task.canApply(.lines(.heading(.h2))))
   }
 
+  @Test(arguments: ["- > [x] 완료", "- > 본문"])
+  func checklistPreservesAQuoteInsideAListItem(source: String) {
+    let end = NSRange(location: source.utf16.count, length: 0)
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: end)
+    #expect(!context.canApply(.lines(.checklist)))
+    #expect(context.edit(.lines(.checklist)) == nil)
+  }
+
   @Test(arguments: [
     ("1. 물\n2. [x] 빵", "1. 물\n   1. [x] 빵"),
+    ("1.\n2. 빵", "1.\n   1. 빵"),
+    ("-\n- 빵", "-\n  - 빵"),
+    ("-    \n- 빵", "-    \n  - 빵"),
+    ("-     물\n- 빵", "-     물\n  - 빵"),
+    ("-\t물\n- 빵", "-\t물\n    - 빵"),
+    ("> -\t물\n> - 빵", "> -\t물\n>   - 빵"),
     ("- 물\n- 빵", "- 물\n  - 빵"),
     ("> - 물\n> - 빵", "> - 물\n>   - 빵"),
     ("- > 1. 물\r\n  > 2. 빵", "- > 1. 물\r\n  >    1. 빵"),
@@ -450,11 +465,13 @@ struct MarkdownEditTests {
     let end = NSRange(location: source.utf16.count, length: 0)
     let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: end)
     let edit = try #require(context.edit(.lines(.indent)))
-    #expect(edit.applied(to: source) == nested)
-    let after = MarkdownEdit.Context(document: MarkdownSource(nested), selection: edit.selection)
+    let result = edit.applied(to: source)
+    try #require(result == nested)
+    #expect(edit.selection == NSRange(location: result.utf16.count, length: 0))
+    let after = MarkdownEdit.Context(document: MarkdownSource(result), selection: edit.selection)
     #expect(!after.canApply(.lines(.indent)))
     let undo = try #require(after.edit(.lines(.outdent)))
-    #expect(undo.applied(to: nested) == source)
+    #expect(undo.applied(to: result) == source)
     #expect(undo.selection == end)
   }
 
