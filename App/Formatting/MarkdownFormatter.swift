@@ -128,8 +128,9 @@ enum MarkdownFormatter {
         guard previous.before <= before, previous.after <= after, before <= end else { return }
         let old = NSRange(previous.before..<before)
         let new = NSRange(previous.after..<after)
-        if old.length != new.length, old.length > 0, new.length > 0,
-          let a = Range(old, in: source), let b = Range(new, in: output.source)
+        if old.length > 0, new.length > 0,
+          let a = Range(old, in: source), let b = Range(new, in: output.source),
+          !source[a].utf8.elementsEqual(output.source[b].utf8)
         {
           alignSpelling(source[a], output.source[b], base: base)
         }
@@ -186,7 +187,7 @@ enum MarkdownFormatter {
         if a == "\\" && old.dropFirst().first == b { old.removeFirst() }
         if old.first == b {
           recordStart()
-        } else if a.isASCII && separators.contains(a) {
+        } else if a.isASCII && separators.contains(a), b != " ", b != "\t" {
           old.removeFirst()
           continue
         } else if b.isASCII && separators.contains(b) {
