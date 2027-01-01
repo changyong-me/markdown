@@ -1,8 +1,65 @@
+import Foundation
 import Testing
 
 @testable import MarkdownApp
 
 struct MarkdownFormatterTests {
+  @Test(arguments: [
+    ("#   제!||목", "# 제!||목"),
+    ("#  || 제목", "# ||제목"),
+    ("|계획|\n===", "# |계획|"),
+    ("# 앞\n||본문", "# 앞\n\n||본문"),
+    ("# 앞\n\n\n본||문", "# 앞\n\n본||문"),
+    ("#   한👩🏽‍💻||글", "# 한👩🏽‍💻||글"),
+    ("#   한|👩🏽‍💻|글", "# 한|👩🏽‍💻|글"),
+    ("a &amp; b |서울🚋길| 끝", "a & b |서울🚋길| 끝"),
+    ("a &amp; b 서울||🚋길 끝", "a & b 서울||🚋길 끝"),
+    ("같은 &copy; |같은| 기호\\! 같은", "같은 © |같은| 기호! 같은"),
+    ("&copy;|©|&copy;", "©|©|©"),
+    ("&copy;|copyright|&amp;", "©|copyright|&"),
+    (
+      "\(String(repeating: "&copy;", count: 100))|서울🚋길|\(String(repeating: "a&amp;", count: 100))",
+      "\(String(repeating: "©", count: 100))|서울🚋길|\(String(repeating: "a&", count: 100))"
+    ),
+    ("*   __a\\.b |서울🚋길| &#91;끝&#93;__", "- **a.b |서울🚋길| [끝]**"),
+    ("첫 줄\n   |서울🚋길| 뒤 꼬리 123456789", "첫 줄\n|서울🚋길| 뒤 꼬리 123456789"),
+    ("**첫 줄  \n  |서울🚋길| 끝**", "**첫 줄  \n|서울🚋길| 끝**"),
+    ("|앞말|\\\n뒷말", "|앞말|  \n뒷말"),
+    ("> # |제목|\n> 본문", "> # |제목|\n> \n> 본문"),
+    ("*   |__강조__|", "- |**강조**|"),
+    ("9)   __같은__\n9) __|같은|__", "9. **같은**\n10. **|같은|**"),
+    ("#   |제목\n\n\n*   __내용|__", "# |제목\n\n- **내용|**"),
+    ("#   앞\n\n```\n#   |코드|\n```", "# 앞\n\n```\n#   |코드|\n```"),
+  ])
+  func preservesSelectionThroughFormatting(before: String, after: String) throws {
+    // Two bars surround the selection. Adjacent bars denote a caret.
+    func unmarked(_ marked: String) throws -> (text: String, selection: NSRange) {
+      let parts = marked.split(separator: "|", omittingEmptySubsequences: false)
+      try #require(parts.count == 3)
+      return (parts.joined(), NSRange(location: parts[0].utf16.count, length: parts[1].utf16.count))
+    }
+    let original = try unmarked(before)
+    let expected = try unmarked(after)
+    let result = try MarkdownFormatter.format(original.text)
+    #expect(result.text == expected.text)
+    #expect(result.selection(original.selection) == expected.selection)
+  }
+
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func keepsSelectionsInFrontMatterAndBody(newline: String) throws {
+    let header = ["\u{FEFF}---", "title: 🐋", "---", ""].joined(separator: newline)
+    let source = header + ["#   제목", "", "", "본문", ""].joined(separator: newline)
+    let expected = header + ["# 제목", "", "본문", ""].joined(separator: newline)
+    let result = try MarkdownFormatter.format(source)
+    #expect(result.text.utf8.elementsEqual(expected.utf8))
+    for token in ["🐋", "제목", "본문"] {
+      let original = (source as NSString).range(of: token)
+      #expect(result.selection(original) == (expected as NSString).range(of: token))
+    }
+    let end = NSRange(location: source.utf16.count, length: 0)
+    #expect(result.selection(end) == NSRange(location: expected.utf16.count, length: 0))
+  }
+
   @Test
   func normalizesHeadingsEmphasisTasksAndNumbering() throws {
     let source = """
@@ -144,9 +201,9 @@ struct MarkdownFormatterTests {
   }
 
   private func check(_ source: String, _ expected: String) throws {
-    let formatted = try MarkdownFormatter.format(source)
+    let formatted = try MarkdownFormatter.format(source).text
     #expect(formatted.utf8.elementsEqual(expected.utf8))
-    let repeated = try MarkdownFormatter.format(formatted)
+    let repeated = try MarkdownFormatter.format(formatted).text
     #expect(repeated.utf8.elementsEqual(formatted.utf8))
   }
 }
