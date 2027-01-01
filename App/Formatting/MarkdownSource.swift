@@ -51,4 +51,28 @@ struct MarkdownSource {
     }
     return NSRange(start..<end, in: source)
   }
+
+  func fencedContent(of block: CodeBlock) -> NSRange? {
+    guard let bounds = block.range, let start = index(bounds.lowerBound) else { return nil }
+    let raw = source[start...]
+    guard raw.hasPrefix("```") || raw.hasPrefix("~~~") else { return nil }
+    let first = bounds.lowerBound.line
+    let last = bounds.upperBound.line
+    // cmark includes one LF per body line, even if the source ends without a newline.
+    // A closing fence occupies a source line of its own, outside that body.
+    let bodyLines = block.code.utf8.count(where: { $0 == 10 })
+    guard last - first == bodyLines + 1 else { return nil }
+    // A containing quote or list can end implicitly on an unrelated line.
+    let closing = lines[last - 1].drop { $0 == " " || $0 == "\t" || $0 == ">" }
+    guard closing.hasPrefix(raw.prefix { $0 == raw.first }) else { return nil }
+    var bodyStart = lines[first].startIndex
+    if bodyLines > 0, start != lines[first - 1].startIndex {
+      // Keep the opening line's quote/list prefix exactly once when unwrapping.
+      let initial = block.code.prefix { $0 != "\n" }
+      guard lines[first].hasSuffix(initial) else { return nil }
+      bodyStart = lines[first].suffix(initial.count).startIndex
+    }
+    let bodyEnd = max(bodyStart, lines[last - 2].endIndex)
+    return NSRange(bodyStart..<bodyEnd, in: source)
+  }
 }

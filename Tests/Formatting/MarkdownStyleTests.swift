@@ -8,22 +8,21 @@ struct MarkdownStyleTests {
   private let traits = UITraitCollection(preferredContentSizeCategory: .large)
 
   @Test(arguments: ["\n", "\r\n", "\r"])
-  func outlineAndStylesUseOriginalUTF16Positions(newline: String) throws {
+  func stylesUseOriginalUTF16Positions(newline: String) throws {
     let source = ["👩🏽‍💻 메모", "", "## 제주 **바다**", "", "한글 🐋 ***waves***"].joined(separator: newline)
     let style = MarkdownStyle(source: source)
     let storage = NSTextStorage(string: source)
     style.apply(to: storage, traits: traits)
 
     #expect(storage.string.utf8.elementsEqual(source.utf8))
-    #expect(style.headings.count == 1)
-    let heading = try #require(style.headings.first)
-    #expect(heading.title == "제주 바다")
-    #expect(heading.level == 2)
-    #expect(heading.range == (source as NSString).range(of: "## 제주 **바다**"))
     #expect(storage.value(.foregroundColor, at: "##") as? UIColor == .secondaryLabel)
     let title = try #require(storage.value(.font, at: "제주") as? UIFont)
     let body = try #require(storage.value(.font, at: "메모") as? UIFont)
+    #expect(
+      title.pointSize
+        == UIFont.preferredFont(forTextStyle: .title2, compatibleWith: traits).pointSize)
     #expect(title.pointSize > body.pointSize)
+    #expect((storage.value(.font, at: "바다") as? UIFont)?.pointSize == title.pointSize)
     let nested = try #require(storage.value(.font, at: "waves") as? UIFont)
     #expect(nested.fontDescriptor.symbolicTraits.contains([.traitBold, .traitItalic]))
   }
@@ -36,7 +35,8 @@ struct MarkdownStyleTests {
     let style = MarkdownStyle(source: source)
     style.apply(to: storage, traits: traits)
 
-    #expect(style.headings.first?.range == NSRange(0..<heading.utf16.count))
+    let title = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: traits)
+    #expect((storage.value(.font, at: "---") as? UIFont)?.pointSize == title.pointSize)
     let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
     let actual = try #require(storage.value(.font, at: "본문") as? UIFont)
     #expect(actual.pointSize == body.pointSize)
@@ -89,7 +89,8 @@ struct MarkdownStyleTests {
     let style = MarkdownStyle(source: source)
     style.apply(to: storage, traits: traits)
 
-    #expect(style.headings.isEmpty)
+    let code = storage.value(.font, at: "ignore") as? UIFont
+    #expect(code?.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == true)
     #expect(storage.value(.backgroundColor, at: "strike") != nil)
     #expect(storage.value(.strikethroughStyle, at: "strike") == nil)
     #expect(storage.value(.foregroundColor, at: "https") as? UIColor != .link)

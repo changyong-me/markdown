@@ -2,119 +2,235 @@ import Foundation
 
 /// One plain-text replacement, with a selection in the resulting UTF-16 text.
 struct MarkdownEdit {
-  enum Command {
-    case surround(String)
+  enum Command: Equatable {
+    case surround(InlineMark)
     case lines(LineFormat)
-    case link
-  }
-
-  enum LineFormat: String {
-    case title = "# "
-    case subtitle = "## "
-    case quote = "> "
-    case bullet = "- "
-    case numbered = "1. "
-    case checklist = "- [ ] "
-  }
-
-  private struct Line {
-    let original: Substring
-    let indent: Substring
-    let item: Substring?
-    let format: LineFormat?
-    let body: Substring
-
-    static func parse(_ content: String) -> [Self] {
-      let pattern =
-        /(?m)^([ \t]*)(?:(#{1,6}|>)[ \t]+|([-+*]|[0-9]{1,9}[.)])[ \t]+(?:(\[[ xX]\])(?:[ \t]+|$))?)?(.*\R?)/
-      return content.matches(of: pattern).map { match in
-        let (original, indent, block, item, checkbox, body) = match.output
-        let format: LineFormat?
-        if checkbox != nil {
-          format = .checklist
-        } else if let item {
-          format = item.first?.isNumber == true ? .numbered : .bullet
-        } else {
-          format = block.flatMap { LineFormat(rawValue: $0 + " ") }
-        }
-        return Self(original: original, indent: indent, item: item, format: format, body: body)
-      }
-    }
+    case link, image, thematicBreak, codeBlock
+    case table, addRow, removeRow, addColumn, removeColumn
+    case align(Alignment)
   }
 
   let range: NSRange
   let replacement: String
   let selection: NSRange
 
-  static func apply(_ command: Command, to source: String, selection: NSRange) -> Self {
-    let text = source as NSString
-    let selected = text.substring(with: selection)
-    switch command {
-    case .surround(let marker):
-      let width = marker.utf16.count
+  struct Context {
+    let selection: NSRange
+    let text: NSString
+    let lineRange: NSRange
+    let lines: [Line]
+    let syntax: Syntax
+    let newline: String
+    private let grid: TableEdit?
 
-      func wrapped(in delimiter: String) -> NSRange? {
-        let count = delimiter.utf16.count
-        guard selection.location >= count, NSMaxRange(selection) + count <= text.length else {
-          return nil
+    var inTable: Bool { syntax.table != nil }
+
+    init(source: String, selection: NSRange) {
+      text = source as NSString
+      self.selection = selection
+      let bounds = MarkdownEdit.lineBounds(in: text, covering: selection)
+      newline = bounds.newline
+      syntax = Syntax(source: source, selection: selection, selectedLines: bounds.content)
+      lineRange = syntax.setext.map { NSUnionRange(bounds.content, $0.range) } ?? bounds.content
+      lines = Line.parse(text.substring(with: lineRange)) { [lineRange, syntax] offset in
+        syntax.listMarkers.contains(lineRange.location + offset)
+      }
+      if let table = syntax.table {
+        grid = TableEdit(
+          text: text, range: table.range, columns: table.columns, selection: selection)
+      } else {
+        grid = nil
+      }
+    }
+
+    func isActive(_ command: Command) -> Bool {
+      switch command {
+      case .lines(let format):
+        guard !inTable, !syntax.inCodeBlock else { return false }
+        if let title = syntax.setext {
+          guard title.range == lineRange else { return false }
+          if case .heading(let level) = format { return level == title.level }
+          if format == .body { return false }
         }
-        let range = NSRange(
-          location: selection.location - count, length: selection.length + 2 * count)
-        return text.substring(with: range) == delimiter + selected + delimiter ? range : nil
+        return lines.allSatisfy { $0.has(format) }
+      case .surround(let mark): return !syntax.inCodeBlock && syntax.marks[mark] != nil
+      case .codeBlock: return syntax.inCodeBlock
+      case .link, .image, .thematicBreak: return false
+      case .table: return inTable
+      case .align(let alignment): return grid?.alignment == alignment
+      case .addRow, .removeRow, .addColumn, .removeColumn: return false
       }
+    }
 
-      let boldOnly = marker == "*" && wrapped(in: "**") != nil && wrapped(in: "***") == nil
-      if !boldOnly, let extended = wrapped(in: marker) {
-        return Self(
-          range: extended, replacement: selected,
-          selection: NSRange(location: extended.location, length: selection.length))
+    func canApply(_ command: Command) -> Bool {
+      if syntax.inCodeBlock { return command == .codeBlock && syntax.fence != nil }
+      if syntax.splitsInlineCode { return false }
+      if let code = syntax.marks[.inlineCode], selection != code.outer {
+        return command == .surround(.inlineCode)
       }
-      return Self(
-        range: selection, replacement: marker + selected + marker,
-        selection: NSRange(location: selection.location + width, length: selection.length))
+      if inTable {
+        guard let grid else { return false }
+        switch command {
+        case .link, .image, .surround: guard grid.inCell else { return false }
+        default: return grid.canApply(command)
+        }
+      }
+      switch command {
+      case .addRow, .removeRow, .addColumn, .removeColumn, .align: return false
+      case .lines(let format):
+        if let title = syntax.setext {
+          guard title.range == lineRange else { return false }
+          switch format {
+          case .body, .quote, .heading(.h1), .heading(.h2): return true
+          case .heading: return lines.count == 2  // ATX needs a single title line.
+          default: return false
+          }
+        }
+        switch format {
+        case .indent, .outdent:
+          guard let first = lines.first,
+            lines.allSatisfy({
+              !$0.marker.isEmpty && $0.prefix == first.prefix
+            })
+          else { return false }
+          return format == .indent ? syntax.previousItem != nil : !first.indent.isEmpty
+        case .heading: return lines.allSatisfy { $0.task.isEmpty }
+        case .checklist: return lines.allSatisfy { $0.heading.isEmpty }
+        default: return true
+        }
+      case .link: return !syntax.inLink
+      case .surround(.inlineCode): return !syntax.touchesInlineCode
+      default: return true
+      }
+    }
 
-    case .lines(let format):
-      var start = 0
-      var end = 0
-      text.getLineStart(&start, end: nil, contentsEnd: &end, for: selection)
-      let lines = NSRange(location: start, length: end - start)
-      let parsed = Line.parse(text.substring(with: lines))
-      let remove = parsed.allSatisfy { $0.format == format }
-      let updated = parsed.enumerated().map { index, line in
-        if remove { return String(line.indent + line.body) }
-        if format == .numbered { return "\(line.indent)\(index + 1). \(line.body)" }
-        if line.format == format { return String(line.original) }
-        return "\(line.indent)\(format.rawValue)\(line.body)"
-      }.joined()
-      let size = updated.utf16.count
-      let after =
-        selection.length == 0
-        ? NSRange(location: max(start, selection.location + size - lines.length), length: 0)
-        : NSRange(location: start, length: size)
-      return Self(range: lines, replacement: updated, selection: after)
+    func edit(_ command: Command) -> MarkdownEdit? {
+      guard canApply(command) else { return nil }
+      let selected = text.substring(with: selection)
+      switch command {
+      case .surround(let mark):
+        if let wrapper = syntax.marks[mark] {
+          return wrapper.remove(in: text, selection: selection)
+        }
+        if mark != .inlineCode {
+          return wrap(selection, left: mark.rawValue, right: mark.rawValue)
+        }
+        let ticks = Self.backticks(around: selected, minimum: 1)
+        let pad =
+          selected.first == "`" || selected.last == "`"
+          || (selected.first == " " && selected.last == " " && selected.contains { $0 != " " })
+        return wrap(selection, left: ticks + (pad ? " " : ""), right: (pad ? " " : "") + ticks)
+      case .lines(let format):
+        return apply(format)
+      case .link, .image:
+        let start = command == .link ? "[" : "!["
+        let location = selected.isEmpty ? selection.location : NSMaxRange(selection) + 2
+        return MarkdownEdit(
+          range: selection, replacement: start + selected + "]()",
+          selection: NSRange(location: location + start.utf16.count, length: 0))
+      case .codeBlock:
+        if let fence = syntax.fence { return fence.remove(in: text, selection: selection) }
+        let ticks = Self.backticks(around: text.substring(with: lineRange), minimum: 3)
+        return wrap(lineRange, left: ticks + newline, right: newline + ticks)
+      case .thematicBreak:
+        return insertBlock("---")
+      case .table:
+        let header = "| 열 1 | 열 2 |" + newline + "| --- | --- |" + newline
+        return insertBlock(header + "|  |  |", caret: header.utf16.count + 2)
+      case .addRow, .removeRow, .addColumn, .removeColumn, .align:
+        return grid?.edit(command, newline: newline)
+      }
+    }
 
-    case .link:
-      let caret = selected.isEmpty ? selection.location + 1 : NSMaxRange(selection) + 3
-      return Self(
-        range: selection, replacement: "[\(selected)]()",
-        selection: NSRange(location: caret, length: 0))
+    private static func backticks(around string: String, minimum: Int) -> String {
+      let longest = string.matches(of: /`+/).map { $0.0.count }.max() ?? 0
+      return String(repeating: "`", count: max(minimum, longest + 1))
+    }
+
+    private func wrap(_ range: NSRange, left: String, right: String) -> MarkdownEdit {
+      MarkdownEdit(
+        range: range, replacement: left + text.substring(with: range) + right,
+        selection: NSRange(
+          location: selection.location + left.utf16.count, length: selection.length))
+    }
+
+    private func insertBlock(_ block: String, caret: Int? = nil) -> MarkdownEdit {
+      let position = NSMaxRange(lineRange)
+      let before = text.substring(to: position)
+      let prefix =
+        before.isEmpty || before.hasSuffix(newline + newline)
+        ? "" : (before.hasSuffix(newline) ? newline : newline + newline)
+      let replacement = prefix + block + (position == text.length ? newline + newline : newline)
+      return MarkdownEdit(
+        range: NSRange(location: position, length: 0), replacement: replacement,
+        selection: NSRange(
+          location: position + (caret.map { prefix.utf16.count + $0 } ?? replacement.utf16.count),
+          length: 0))
+    }
+
+    private func apply(_ format: LineFormat) -> MarkdownEdit {
+      let remove = isActive(.lines(format))
+      if syntax.setext != nil, !remove, case .heading(let level) = format,
+        level == .h1 || level == .h2, let underline = lines.last?.source
+      {
+        let end = NSMaxRange(lineRange)
+        return MarkdownEdit(
+          range: NSRange((end - underline.utf16.count)..<end),
+          replacement: underline.replacing(/[=-]/, with: level == .h1 ? "=" : "-"),
+          selection: selection)
+      }
+      let dropUnderline = syntax.setext != nil && format != .quote
+      var updated = ""
+      var start = lineRange.location
+      var lower = selection.location
+      var upper = NSMaxRange(selection)
+      for (index, original) in lines.dropLast(dropUnderline ? 1 : 0).enumerated() {
+        var line = original
+        line.apply(format, remove: remove, number: index + 1, syntax: syntax)
+        let replacement = line.source
+        let length = replacement.utf16.count
+        let delta = length - original.source.utf16.count
+        if lower >= start { lower = max(start, lower + delta) }
+        if upper >= start { upper = max(start, upper + delta) }
+        start += length
+        updated += replacement
+      }
+      if dropUnderline {
+        updated.removeLast()  // The newline before the underline.
+        let end = lineRange.location + updated.utf16.count
+        lower = min(lower, end)
+        upper = min(upper, end)
+      }
+      if selection.length > 0 && selection.location == lineRange.location {
+        lower = lineRange.location
+      }
+      return MarkdownEdit(range: lineRange, replacement: updated, selection: NSRange(lower..<upper))
     }
   }
 
-  /// Let UIKit insert ordinary newlines. Preserve the neighboring line ending on CRLF files.
+  private static func lineBounds(in text: NSString, covering range: NSRange)
+    -> (content: NSRange, newline: String)
+  {
+    var start = 0
+    var end = 0
+    var contentsEnd = 0
+    text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: range)
+    let content = NSRange(start..<contentsEnd)
+    // On the last unterminated line, borrow the preceding line's separator.
+    if end == contentsEnd, start > 0 {
+      text.getLineStart(
+        nil, end: &end, contentsEnd: &contentsEnd, for: NSRange((start - 1)..<start))
+    }
+    let newline = end > contentsEnd ? text.substring(with: NSRange(contentsEnd..<end)) : "\n"
+    return (content, newline)
+  }
+
+  /// Let UIKit insert ordinary newlines and keep the document's other line endings intact.
   static func lineBreak(
     in source: String, selection: NSRange, style: @autoclosure () -> MarkdownStyle
   ) -> Self? {
     let text = source as NSString
-    var start = 0
-    var end = 0
-    var contentsEnd = 0
-    text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: selection)
-    let crlf =
-      end - contentsEnd == 2
-      || (end == contentsEnd && start >= 2 && text.character(at: start - 2) == 13
-        && text.character(at: start - 1) == 10)
-    let newline = crlf ? "\r\n" : "\n"
+    let (line, newline) = lineBounds(in: text, covering: selection)
 
     func insert(_ string: String) -> Self {
       Self(
@@ -122,20 +238,22 @@ struct MarkdownEdit {
         selection: NSRange(location: selection.location + string.utf16.count, length: 0))
     }
 
-    let line = NSRange(location: start, length: contentsEnd - start)
-    guard selection.length == 0, selection.location == contentsEnd,
-      let parsed = Line.parse(text.substring(with: line)).first, let item = parsed.item,
-      style().canContinueList(markerAt: start + parsed.indent.utf16.count, caret: contentsEnd)
-    else { return crlf ? insert(newline) : nil }
+    guard selection.length == 0, selection.location == NSMaxRange(line),
+      let parsed = Line.parse(text.substring(with: line)).first, !parsed.marker.isEmpty,
+      style().canContinueList(
+        markerAt: line.location + parsed.prefix.utf16.count, caret: NSMaxRange(line))
+    else { return newline == "\n" ? nil : insert(newline) }
 
-    if parsed.body.isEmpty {
-      return Self(range: line, replacement: "", selection: NSRange(location: start, length: 0))
+    if parsed.body.isEmpty, parsed.heading.isEmpty {
+      return Self(
+        range: line, replacement: parsed.quotes,
+        selection: NSRange(location: line.location + parsed.quotes.utf16.count, length: 0))
     }
-    var marker = String(item)
+    var marker = parsed.marker.trimmingCharacters(in: .whitespaces)
     if let number = Int(marker.dropLast()), let delimiter = marker.last {
       marker = "\(number + 1)\(delimiter)"
     }
-    let task = parsed.format == .checklist ? "[ ] " : ""
-    return insert(newline + parsed.indent + marker + " " + task)
+    let task = parsed.task.isEmpty ? "" : "[ ] "
+    return insert(newline + parsed.prefix + marker + " " + task)
   }
 }
