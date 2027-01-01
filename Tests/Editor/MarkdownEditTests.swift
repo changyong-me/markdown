@@ -297,6 +297,60 @@ struct MarkdownEditTests {
     #expect(unquoted.applied(to: source) == "- 물 🧊\r\n  ===\r\n뒤")
   }
 
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func editsOnlyTheSetextTitleAfterALinkDefinition(newline: String) throws {
+    let prefix = "[foo]: /url" + newline
+    let suffix = newline + "[foo]" + newline
+    let source = prefix + "bar" + newline + "===" + suffix
+    let document = MarkdownSource(source)
+    let definition = MarkdownEdit.Context(document: document, selection: NSRange(0..<0))
+    #expect(definition.isActive(.lines(.body)))
+    #expect(!definition.isActive(.lines(.heading(.h1))))
+    #expect(definition.edit(.lines(.body))?.applied(to: source) == source)
+
+    let caret = NSRange(location: prefix.utf16.count + 1, length: 0)
+    let title = MarkdownEdit.Context(document: document, selection: caret)
+    #expect(title.isActive(.lines(.heading(.h1))))
+    let body = try #require(title.edit(.lines(.body)))
+    #expect(body.applied(to: source) == prefix + "bar" + suffix)
+    #expect(body.selection == caret)
+    let toggle = try #require(title.edit(.lines(.heading(.h1))))
+    #expect(toggle.applied(to: source) == prefix + "bar" + suffix)
+    let atx = try #require(title.edit(.lines(.heading(.h4))))
+    #expect(atx.applied(to: source) == prefix + "#### bar" + suffix)
+    #expect(atx.selection == NSRange(location: caret.location + 5, length: 0))
+  }
+
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func alignsQuotedSetextInlinesAndKeepsTheNextRule(newline: String) throws {
+    let prefix = ["> [a]: /one", "> [b]: /two", "> 첫째  ", ""].joined(separator: newline)
+    let title = "> **둘째 🧑‍💻**"
+    let suffix = ["", "> - - -", "> 본문"].joined(separator: newline)
+    let source = prefix + title + newline + "> ---" + suffix
+    let selection = (source as NSString).range(of: "🧑‍💻")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    #expect(context.isActive(.lines(.heading(.h2))))
+    #expect(context.isActive(.surround(.bold)))
+    #expect(!context.canApply(.lines(.heading(.h3))))
+    let body = try #require(context.edit(.lines(.body)))
+    #expect(body.applied(to: source) == prefix + title + suffix)
+    #expect(body.selection == selection)
+    let changed = try #require(context.edit(.lines(.heading(.h1))))
+    #expect(changed.applied(to: source) == prefix + title + newline + "> ===" + suffix)
+    let plain = try #require(context.edit(.surround(.bold)))
+    #expect(plain.applied(to: source) == prefix + "> 둘째 🧑‍💻" + newline + "> ---" + suffix)
+  }
+
+  @Test(arguments: ["", "[a]: b\n"])
+  func changingSetextLevelKeepsTheAdjacentThematicBreak(prefix: String) throws {
+    let source = prefix + "제목\n---\n---"
+    let selection = (source as NSString).range(of: "제목")
+    let context = MarkdownEdit.Context(document: MarkdownSource(source), selection: selection)
+    let changed = try #require(context.edit(.lines(.heading(.h1))))
+    #expect(changed.applied(to: source) == prefix + "제목\n===\n---")
+    #expect(changed.selection == selection)
+  }
+
   @Test
   func preservesMultilineSetextTitleAndAvoidsMixedEdits() throws {
     let source = "> 첫째\n> 둘째\n> ===\n본문"

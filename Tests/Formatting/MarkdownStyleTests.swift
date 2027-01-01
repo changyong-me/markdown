@@ -54,6 +54,27 @@ struct MarkdownStyleTests {
     #expect(!actual.fontDescriptor.symbolicTraits.contains(.traitBold))
   }
 
+  @Test(arguments: ["\n", "\r\n", "\r"])
+  func setextFontsExcludeDefinitionsAndTheFollowingRule(newline: String) throws {
+    let source = [
+      "> [a]: /one", "> [b]: /two", "> 첫째", "> *둘째 🧑‍💻*", "> ---", "> ----", "> 본문",
+    ].joined(separator: newline)
+    let storage = render(source)
+    let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
+    let title = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: view.traitCollection)
+    for token in ["/one", "/two", "----", "본문"] {
+      let font = try #require(storage.value(.font, at: token) as? UIFont)
+      #expect(font.pointSize == body.pointSize)
+      #expect(!font.fontDescriptor.symbolicTraits.contains(.traitBold))
+    }
+    for (token, italic) in [("첫째", false), ("둘째", true), ("🧑‍💻", true), ("---", false)] {
+      let font = try #require(storage.value(.font, at: token) as? UIFont)
+      #expect(font.pointSize == title.pointSize)
+      #expect(font.fontDescriptor.symbolicTraits.contains(.traitBold))
+      #expect(font.fontDescriptor.symbolicTraits.contains(.traitItalic) == italic)
+    }
+  }
+
   @Test
   func stylesTaskListsTablesAndLinksWithoutReplacingSource() {
     let source = """
