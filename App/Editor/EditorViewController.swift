@@ -1,23 +1,15 @@
-import Observation
 import UIKit
+
+private final class EditorTextView: UITextView {
+  override var supportsTextReplacement: Bool { false }
+}
 
 final class EditorViewController: UIViewController, UITextViewDelegate {
   private let document: MarkdownDocument
   private let onClose: () -> Void
   private let onDocumentAction: (DocumentAction) -> Void
-  private let textView = UITextView(usingTextLayoutManager: true)
+  private let textView = EditorTextView(usingTextLayoutManager: true)
   private(set) lazy var styles = MarkdownStyle.Renderer(textView)
-  private let history = History()
-  private lazy var undoButton = button("실행 취소", "arrow.uturn.backward", "editor.undo") { editor in
-    guard editor.textView.isEditable else { return }
-    editor.textView.undoManager?.undo()
-    editor.history.update(editor.textView.undoManager)
-  }
-  private lazy var redoButton = button("다시 실행", "arrow.uturn.forward", "editor.redo") { editor in
-    guard editor.textView.isEditable else { return }
-    editor.textView.undoManager?.redo()
-    editor.history.update(editor.textView.undoManager)
-  }
 
   init(
     document: MarkdownDocument, onClose: @escaping () -> Void,
@@ -48,7 +40,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     textView.keyboardDismissMode = .interactive
     textView.textContainerInset = UIEdgeInsets(top: 20, left: 17, bottom: 50, right: 17)
     textView.delegate = self
-    textView.inputAccessoryView = keyboardToolbar()
+    textView.inputAccessoryView = EditorToolbar(
+      context: { [weak self] in self?.commandContext() },
+      apply: { [weak self] in self?.apply($0) },
+      dismiss: { [weak self] in self?.textView.resignFirstResponder() }
+    ).makeView()
     textView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(textView)
     NSLayoutConstraint.activate([
@@ -58,9 +54,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
       textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
     ])
 
-    let close = button("문서 닫기", "chevron.backward", "editor.close") { editor in
-      editor.requestClose()
-    }
+    let close = UIBarButtonItem(
+      primaryAction: UIAction(image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
+        self?.requestClose()
+      })
+    close.accessibilityIdentifier = "editor.close"
+    close.accessibilityLabel = "문서 닫기"
     navigationItem.leftBarButtonItem = close
     navigationItem.style = .editor
     navigationItem.renameDelegate = self
@@ -106,13 +105,11 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     textView.text = document.text
     textView.selectedRanges = [NSRange(location: 0, length: 0)]
     textView.undoManager?.removeAllActions()
-    history.update(textView.undoManager)
     styles.render()
   }
 
   func textViewDidChange(_ textView: UITextView) {
     document.replaceText(textView.textStorage.string)
-    history.update(textView.undoManager)
     styles.render(afterTyping: true)
   }
 
@@ -140,6 +137,21 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
     return false
   }
 
+  private func commandContext() -> MarkdownEdit.Context? {
+    guard textView.isEditable, textView.selectedRanges.count == 1,
+      let selection = textView.selectedRanges.first, selection.location != NSNotFound,
+      NSMaxRange(selection) <= textView.textStorage.length
+    else { return nil }
+    return MarkdownEdit.Context(source: textView.textStorage.string, selection: selection)
+  }
+
+  private func apply(_ command: MarkdownEdit.Command) {
+    // Commit any composing syllable before resolving the current selection again.
+    if textView.markedTextRange != nil { textView.unmarkText() }
+    guard let edit = commandContext()?.edit(command) else { return }
+    perform(edit)
+  }
+
   private func perform(_ edit: MarkdownEdit) {
     guard textView.isEditable, textView.markedTextRange == nil else { return }
     textView.selectedRanges = [edit.range]
@@ -149,105 +161,30 @@ final class EditorViewController: UIViewController, UITextViewDelegate {
   }
 
   private func menuItems() -> [UIMenuElement] {
-    let find = UIAction(title: "찾기 및 대치", image: UIImage(systemName: "magnifyingglass")) {
-      [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: true)
+    let manager = textView.undoManager
+    let undo = UIAction(
+      title: "실행 취소", image: UIImage(systemName: "arrow.uturn.backward"),
+      attributes: textView.isEditable && manager?.canUndo == true ? [] : .disabled
+    ) { [weak self] _ in
+      guard let self, textView.isEditable else { return }
+      textView.undoManager?.undo()
     }
-    let headings = styles.current?.headings ?? []
-    let rows = headings.map { heading in
-      let indent = String(repeating: "  ", count: heading.level - 1)
-      return UIAction(title: indent + heading.title) { [weak self] _ in
-        guard let self, styles.current != nil,
-          NSMaxRange(heading.range) <= textView.textStorage.length
-        else { return }
-        textView.selectedRanges = [NSRange(location: heading.range.location, length: 0)]
-        textView.scrollRangeToVisible(heading.range)
-      }
+    undo.accessibilityIdentifier = "editor.undo"
+    let redo = UIAction(
+      title: "다시 실행", image: UIImage(systemName: "arrow.uturn.forward"),
+      attributes: textView.isEditable && manager?.canRedo == true ? [] : .disabled
+    ) { [weak self] _ in
+      guard let self, textView.isEditable else { return }
+      textView.undoManager?.redo()
     }
-    let outline = UIMenu(title: "목차", image: UIImage(systemName: "list.bullet"), children: rows)
-    return rows.isEmpty ? [find] : [outline, find]
-  }
-}
-
-extension EditorViewController {
-  @Observable
-  fileprivate final class History {
-    var canUndo = false
-    var canRedo = false
-
-    @MainActor
-    func update(_ manager: UndoManager?) {
-      canUndo = manager?.canUndo == true
-      canRedo = manager?.canRedo == true
+    redo.accessibilityIdentifier = "editor.redo"
+    let history = UIMenu(options: .displayInline, children: [undo, redo])
+    history.preferredElementSize = .small
+    let find = UIAction(title: "찾기", image: UIImage(systemName: "magnifyingglass")) {
+      [weak self] _ in self?.textView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
-  }
-
-  override func updateProperties() {
-    super.updateProperties()
-    undoButton.isEnabled = history.canUndo
-    redoButton.isEnabled = history.canRedo
-  }
-
-  private func button(
-    _ label: String, _ symbol: String, _ id: String,
-    handler: @escaping (EditorViewController) -> Void
-  ) -> UIBarButtonItem {
-    let item = UIBarButtonItem(
-      primaryAction: UIAction(image: UIImage(systemName: symbol)) { [weak self] _ in
-        if let self { handler(self) }
-      })
-    item.accessibilityIdentifier = id
-    item.accessibilityLabel = label
-    return item
-  }
-
-  private func shortcut(_ label: String, _ symbol: String, _ command: MarkdownEdit.Command)
-    -> UIAction
-  {
-    UIAction(title: label, image: UIImage(systemName: symbol)) { [weak self] _ in
-      guard let self, textView.selectedRanges.count == 1,
-        let range = textView.selectedRanges.first
-      else { return }
-      let context = MarkdownEdit.Context(source: textView.textStorage.string, selection: range)
-      if let edit = context.edit(command) { perform(edit) }
-    }
-  }
-
-  private func keyboardToolbar() -> UIToolbar {
-    let toolbar = UIToolbar()
-    toolbar.sizeToFit()
-    let emphasis = UIMenu(
-      options: .displayInline,
-      children: [
-        shortcut("굵게", "bold", .surround(.bold)),
-        shortcut("기울임꼴", "italic", .surround(.italic)),
-        shortcut("취소선", "strikethrough", .surround(.strikethrough)),
-        shortcut("인라인 코드", "chevron.left.forwardslash.chevron.right", .surround(.inlineCode)),
-      ])
-    emphasis.preferredElementSize = .small
-    let format = UIBarButtonItem(
-      image: UIImage(systemName: "textformat"),
-      menu: UIMenu(children: [
-        emphasis,
-        shortcut("제목", "textformat.size.larger", .lines(.heading(.h1))),
-        shortcut("부제목", "textformat.size", .lines(.heading(.h2))),
-        shortcut("글머리 기호", "list.bullet", .lines(.bullet)),
-        shortcut("번호 매기기", "list.number", .lines(.numbered)),
-        shortcut("인용문", "text.quote", .lines(.quote)),
-        shortcut("링크", "link", .link),
-      ]))
-    format.accessibilityIdentifier = "editor.format"
-    format.accessibilityLabel = "서식"
-    let checklist = UIBarButtonItem(
-      primaryAction: shortcut("체크리스트", "checklist", .lines(.checklist)))
-    checklist.accessibilityIdentifier = "editor.checklist"
-    let dismiss = button("키보드 닫기", "keyboard.chevron.compact.down", "editor.dismissKeyboard") {
-      $0.textView.resignFirstResponder()
-    }
-    toolbar.items = [
-      undoButton, redoButton, .flexibleSpace(), format, checklist, .flexibleSpace(),
-      dismiss,
-    ]
-    return toolbar
+    find.accessibilityIdentifier = "editor.find"
+    return [history, find]
   }
 }
 

@@ -3,18 +3,11 @@ import Markdown
 import UIKit
 
 struct MarkdownStyle: Sendable {
-  struct Heading: Sendable {
-    let title: String
-    let level: Int
-    let range: NSRange
-  }
-
   private enum Effect: Sendable {
     case heading(Int)
     case marker, listMarker, strong, emphasis, strike, inlineCode, codeBlock, link, table
   }
 
-  let headings: [Heading]
   private let spans: [(effect: Effect, range: NSRange)]
   private let blockBoundaries: IndexSet
   private let length: Int
@@ -35,7 +28,6 @@ struct MarkdownStyle: Sendable {
       parser.visit(block)
     }
     blockBoundaries = boundaries
-    headings = parser.headings
     spans = parser.spans
   }
 
@@ -56,7 +48,6 @@ struct MarkdownStyle: Sendable {
       types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     let index: MarkdownSource
-    var headings: [Heading] = []
     var spans: [(Effect, NSRange)] = []
 
     private mutating func content(of node: Markup, in range: NSRange) -> NSRange {
@@ -98,11 +89,7 @@ struct MarkdownStyle: Sendable {
       }
       if let range = index.range(of: node) {
         switch node {
-        case let heading as Markdown.Heading:
-          let title = heading.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
-          if !title.isEmpty {
-            headings.append(Heading(title: title, level: heading.level, range: range))
-          }
+        case let heading as Heading:
           spans.append((.heading(heading.level), range))
           _ = content(of: node, in: range)
         case is Strong: spans.append((.strong, content(of: node, in: range)))

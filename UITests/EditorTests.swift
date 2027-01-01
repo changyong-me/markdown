@@ -70,14 +70,17 @@ struct EditorTests {
     text.typeText("\n")
     #expect(text.value as? String == source + "\n")
     text.typeText("map")
+    app.buttons["editor.list"].tap()
     app.buttons["editor.checklist"].tap()
     let expected = source + "\n- [ ] map"
     #expect(text.value as? String == expected)
+    app.buttons["editor.menu"].tap()
     app.buttons["editor.undo"].tap()
     #expect(text.value as? String == source + "\nmap")
+    app.buttons["editor.dismissKeyboard"].tap()
+    app.buttons["editor.menu"].tap()
     app.buttons["editor.redo"].tap()
     #expect(text.value as? String == expected)
-    app.buttons["editor.dismissKeyboard"].tap()
 
     app.buttons["editor.close"].tap()
     try reopenImportedDocument(name, in: app)

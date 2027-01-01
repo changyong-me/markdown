@@ -5,6 +5,18 @@ import UIKit
 
 @MainActor
 struct EditorCompositionTests {
+  @Test
+  func searchStaysFindOnlyInAnEditableDocument() throws {
+    let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
+    let document = MarkdownDocument(fileURL: file)
+    let editor = EditorViewController(document: document, onClose: {}, onDocumentAction: { _ in })
+    let text = try #require(editor.view.subviews.compactMap { $0 as? UITextView }.first)
+    let interaction = try #require(text.findInteraction)
+    let session = try #require(text.findInteraction(interaction, sessionFor: text))
+    #expect(text.isEditable)
+    #expect(!session.supportsReplacement)
+  }
+
   @Test(arguments: [(0, false), (1, false), (2, false), (2, true)])
   func headingAndBodyUseTheirOwnFontsWhileTyping(lineBreaks: Int, pauses: Bool) async throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
