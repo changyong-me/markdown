@@ -4,6 +4,31 @@ import XCUIAutomation
 
 extension EditorTests {
   @Test
+  func undoAndRedoKeepChecklistStateAcrossKeyboardDismissal() throws {
+    let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
+    try Data("map".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    let app = XCUIApplication()
+    app.open(file)
+    defer { app.terminate() }
+    let text = app.textViews["editor.text"]
+    try #require(text.waitForExistence(timeout: 20))
+    text.tap()
+    app.buttons["editor.list"].tap()
+    app.buttons["editor.checklist"].tap()
+    #expect(text.value as? String == "- [ ] map")
+    app.buttons["editor.menu"].tap()
+    app.buttons["editor.undo"].tap()
+    #expect(text.value as? String == "map")
+    app.buttons["editor.dismissKeyboard"].tap()
+    app.buttons["editor.menu"].tap()
+    app.buttons["editor.redo"].tap()
+    #expect(text.value as? String == "- [ ] map")
+    #expect(!app.buttons["editor.dismissKeyboard"].exists)
+    app.buttons["editor.close"].tap()
+  }
+
+  @Test
   func headingAndQuoteCanBeChangedIndependently() throws {
     let file = URL.temporaryDirectory.appending(component: "\(UUID().uuidString).md")
     try Data("주제".utf8).write(to: file)
